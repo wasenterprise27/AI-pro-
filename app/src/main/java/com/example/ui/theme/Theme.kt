@@ -1,7 +1,6 @@
 package com.example.ui.theme
 
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -13,11 +12,12 @@ import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme =
   darkColorScheme(
-    primary = IndigoPrimaryLight,
+    primary = VibrantPurpleLight,
     onPrimary = Color.White,
-    secondary = CyanAccentLight,
-    onSecondary = Color.Black,
-    tertiary = PurpleAccentLight,
+    secondary = ElectricBlueBright,
+    onSecondary = Color.White,
+    tertiary = GoldAccent,
+    onTertiary = GoldButtonText,
     background = DarkSlateBg,
     surface = DarkSlateSurface,
     surfaceVariant = DarkSlateSurfaceVariant,
@@ -29,25 +29,32 @@ private val DarkColorScheme =
 
 private val LightColorScheme =
   lightColorScheme(
-    primary = IndigoPrimary,
+    primary = VibrantPurple,
     onPrimary = Color.White,
-    secondary = CyanAccent,
+    primaryContainer = Color(0xFFEDE9FE),
+    onPrimaryContainer = RoyalBlueDeep,
+    secondary = ElectricBlue,
     onSecondary = Color.White,
-    tertiary = PurpleAccent,
-    background = Color(0xFFF8FAFC),
+    secondaryContainer = Color(0xFFDBEAFE),
+    onSecondaryContainer = RoyalBlueDeep,
+    tertiary = GoldAccentDeep,
+    onTertiary = GoldButtonText,
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = RoyalBlueDeep,
+    background = LightCanvasBg,
     surface = Color.White,
-    surfaceVariant = Color(0xFFF1F5F9),
-    onBackground = Color(0xFF0F172A),
-    onSurface = Color(0xFF0F172A),
-    onSurfaceVariant = Color(0xFF64748B),
+    surfaceVariant = LightSurfaceVariant,
+    onBackground = TextPrimaryLight,
+    onSurface = TextPrimaryLight,
+    onSurfaceVariant = TextSecondaryLight,
+    outlineVariant = Color(0xFFD6DCFF),
     error = RoseError
   )
 
 @Composable
 fun MyApplicationTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
-  // Dynamic color is available on Android 12+
-  dynamicColor: Boolean = true,
+  darkTheme: Boolean = false,
+  dynamicColor: Boolean = false,
   content: @Composable () -> Unit,
 ) {
   val colorScheme =

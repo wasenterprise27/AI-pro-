@@ -7,10 +7,13 @@
         "uid": { "type": "string" },
         "name": { "type": "string" },
         "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "authProvider": { "type": "string" },
         "planTier": { "type": "string" },
         "aiCredits": { "type": "number" },
         "creatorNiche": { "type": "string" },
         "totalGenerations": { "type": "number" },
+        "createdAt": { "type": "number" },
         "lastSeenAt": { "type": "number" }
       }
     },
@@ -45,6 +48,196 @@
         "status": { "type": "string" },
         "mediaUriOrPrompt": { "type": "string" },
         "campaignName": { "type": "string" },
+        "updatedAtMs": { "type": "number" }
+      }
+    },
+    "user_wallets": {
+      "path": "user_wallets/{userId}",
+      "description": "Server-managed virtual credit wallet balances (no real-money withdrawals)",
+      "fields": {
+        "userId": { "type": "string" },
+        "availableCredits": { "type": "number" },
+        "rewardCredits": { "type": "number" },
+        "purchasedCredits": { "type": "number" },
+        "lifetimeEarnedCredits": { "type": "number" },
+        "lifetimeSpentCredits": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      }
+    },
+    "wallet_transactions": {
+      "path": "wallet_transactions/{txId}",
+      "description": "Immutable server-recorded ledger of credit additions and usage debits",
+      "fields": {
+        "txId": { "type": "string" },
+        "userId": { "type": "string" },
+        "type": { "type": "string" },
+        "amountDelta": { "type": "number" },
+        "creditBucket": { "type": "string" },
+        "balanceAfter": { "type": "number" },
+        "source": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "createdAtMs": { "type": "number" }
+      }
+    },
+    "user_subscriptions": {
+      "path": "user_subscriptions/{userId}",
+      "description": "Server-verified subscription state across FREE, PRO, and BUSINESS tiers",
+      "fields": {
+        "userId": { "type": "string" },
+        "planTier": { "type": "string" },
+        "billingCycle": { "type": "string" },
+        "status": { "type": "string" },
+        "productId": { "type": "string" },
+        "autoRenewing": { "type": "boolean" },
+        "currentPeriodEndMs": { "type": "number" },
+        "lastVerifiedAtMs": { "type": "number" },
+        "purchaseTokenHash": { "type": "string" }
+      }
+    },
+    "reward_transactions": {
+      "path": "reward_transactions/{rewardId}",
+      "description": "Verified rewarded advertisement completions and single-use nonces",
+      "fields": {
+        "rewardId": { "type": "string" },
+        "userId": { "type": "string" },
+        "nonce": { "type": "string" },
+        "ssvTransactionId": { "type": "string" },
+        "adUnitId": { "type": "string" },
+        "rewardAmount": { "type": "number" },
+        "status": { "type": "string" },
+        "verificationMethod": { "type": "string" },
+        "createdAtMs": { "type": "number" },
+        "verifiedAtMs": { "type": "number" }
+      }
+    },
+    "purchase_transactions": {
+      "path": "purchase_transactions/{txId}",
+      "description": "Deduplicated Google Play Billing IAP and subscription purchase records",
+      "fields": {
+        "txId": { "type": "string" },
+        "userId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productType": { "type": "string" },
+        "billingCycle": { "type": "string" },
+        "orderId": { "type": "string" },
+        "purchaseTokenHash": { "type": "string" },
+        "amountUsd": { "type": "number" },
+        "currencyCode": { "type": "string" },
+        "creditsGranted": { "type": "number" },
+        "planGranted": { "type": "string" },
+        "verificationStatus": { "type": "string" },
+        "verifiedAtMs": { "type": "number" },
+        "createdAtMs": { "type": "number" }
+      }
+    },
+    "advertising_events": {
+      "path": "advertising_events/{eventId}",
+      "description": "AdMob impressions, rewarded completions, and ad load errors",
+      "fields": {
+        "eventId": { "type": "string" },
+        "userId": { "type": "string" },
+        "adFormat": { "type": "string" },
+        "adUnitId": { "type": "string" },
+        "eventType": { "type": "string" },
+        "estimatedRevenueUsd": { "type": "number" },
+        "errorCode": { "type": "number" },
+        "errorMessage": { "type": "string" },
+        "createdAtMs": { "type": "number" }
+      }
+    },
+    "affiliate_campaigns": {
+      "path": "affiliate_campaigns/{campaignId}",
+      "description": "Amazon and creator affiliate campaign links, click counts, and verified provider commissions",
+      "fields": {
+        "campaignId": { "type": "string" },
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "productUrl": { "type": "string" },
+        "affiliateTag": { "type": "string" },
+        "trackedUrl": { "type": "string" },
+        "clicks": { "type": "number" },
+        "verifiedConversions": { "type": "number" },
+        "verifiedCommissionUsd": { "type": "number" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      }
+    },
+    "affiliate_events": {
+      "path": "affiliate_events/{eventId}",
+      "description": "Affiliate click and verified conversion audit events",
+      "fields": {
+        "eventId": { "type": "string" },
+        "campaignId": { "type": "string" },
+        "userId": { "type": "string" },
+        "eventType": { "type": "string" },
+        "verifiedCommissionUsd": { "type": "number" },
+        "providerRef": { "type": "string" },
+        "createdAtMs": { "type": "number" }
+      }
+    },
+    "monetization_config": {
+      "path": "monetization_config/{configId}",
+      "description": "Administrator-controlled AdMob, Play Billing SKU, reward, and AI limit settings",
+      "fields": {
+        "configId": { "type": "string" },
+        "monetizationEnabled": { "type": "boolean" },
+        "adTestModeEnabled": { "type": "boolean" },
+        "admobAppId": { "type": "string" },
+        "bannerAdUnitId": { "type": "string" },
+        "interstitialAdUnitId": { "type": "string" },
+        "rewardedAdUnitId": { "type": "string" },
+        "nativeAdUnitId": { "type": "string" },
+        "interstitialCooldownSeconds": { "type": "number" },
+        "interstitialEveryNGenerations": { "type": "number" },
+        "adsReducedForPro": { "type": "boolean" },
+        "adsRemovedForBusiness": { "type": "boolean" },
+        "rewardedAdCreditAmount": { "type": "number" },
+        "dailyRewardedAdCap": { "type": "number" },
+        "freeDailyAiLimit": { "type": "number" },
+        "proDailyAiLimit": { "type": "number" },
+        "businessDailyAiLimit": { "type": "number" },
+        "amazonAffiliateTag": { "type": "string" },
+        "updatedAtMs": { "type": "number" },
+        "updatedByUid": { "type": "string" }
+      }
+    },
+    "revenue_reports": {
+      "path": "revenue_reports/{reportId}",
+      "description": "Daily, weekly, and monthly revenue and usage aggregates separating estimated AdMob vs verified payments",
+      "fields": {
+        "reportId": { "type": "string" },
+        "periodType": { "type": "string" },
+        "periodKey": { "type": "string" },
+        "estimatedAdMobRevenueUsd": { "type": "number" },
+        "verifiedSubscriptionRevenueUsd": { "type": "number" },
+        "verifiedIapRevenueUsd": { "type": "number" },
+        "verifiedAffiliateCommissionUsd": { "type": "number" },
+        "adImpressions": { "type": "number" },
+        "rewardedCompletions": { "type": "number" },
+        "subscriptionPurchases": { "type": "number" },
+        "inAppPurchases": { "type": "number" },
+        "aiCreditsConsumed": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      }
+    },
+    "admin_users": {
+      "path": "admin_users/{userId}",
+      "description": "Authorized monetization administrators",
+      "fields": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string" },
+        "grantedAtMs": { "type": "number" }
+      }
+    },
+    "usage_daily": {
+      "path": "usage_daily/{docId}",
+      "description": "Per-user daily AI generation quota tracking",
+      "fields": {
+        "userId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "generationsUsed": { "type": "number" },
+        "lastFeatureType": { "type": "string" },
         "updatedAtMs": { "type": "number" }
       }
     }

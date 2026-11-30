@@ -38,9 +38,12 @@ import com.example.ui.viewmodel.ContentViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VideoStudioScreen(viewModel: ContentViewModel) {
+fun VideoStudioScreen(
+    viewModel: ContentViewModel,
+    initialStudioTab: Int = 0
+) {
     val context = LocalContext.current
-    var studioTab by remember { mutableIntStateOf(0) } // 0 = Prompt to AI Video (30s+), 1 = Script Studio, 2 = Video Gallery
+    var studioTab by remember(initialStudioTab) { mutableIntStateOf(initialStudioTab.coerceIn(0, 2)) } // 0 = Prompt to AI Video (30s+), 1 = Script Studio, 2 = Video Gallery
 
     // AI Video State
     val isGeneratingVideo by viewModel.isGeneratingVideo.collectAsState()

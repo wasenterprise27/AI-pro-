@@ -1,0 +1,33 @@
+{
+  "name": "ai-pro-001-gemini-webhook-backend",
+  "version": "1.0.0",
+  "description": "Cloud Run backend and official Google Gemini API webhook integration for AI Pro 001",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "tsx watch src/server.ts",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
+    "webhook:register": "node dist/scripts/registerWebhook.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "firebase-admin": "^14.5.1",
+    "helmet": "^8.1.0",
+    "jose": "^6.0.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.13.10",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

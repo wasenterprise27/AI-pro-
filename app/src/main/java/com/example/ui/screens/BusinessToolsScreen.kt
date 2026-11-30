@@ -36,7 +36,10 @@ import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BusinessToolsScreen(viewModel: ContentViewModel) {
+fun BusinessToolsScreen(
+    viewModel: ContentViewModel,
+    initialTab: Int = 0
+) {
     val context = LocalContext.current
 
     val workspaces by viewModel.workspaces.collectAsState()
@@ -86,7 +89,7 @@ fun BusinessToolsScreen(viewModel: ContentViewModel) {
         }
     }
 
-    var selectedMainTab by remember { mutableIntStateOf(0) } // 0 = Collaborative Workspaces, 1 = Brand Kit, 2 = Cloud & Integrations
+    var selectedMainTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) } // 0 = Collaborative Workspaces, 1 = Brand Kit, 2 = Cloud & Integrations
 
     // Dialog states
     var showInviteDialog by remember { mutableStateOf(false) }

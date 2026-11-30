@@ -1,8 +1,8 @@
 package com.example.data.remote
 
 import android.util.Log
-import com.example.BuildConfig
 import com.example.data.local.BrandKitEntity
+import com.example.util.BuildConfigAccess
 import com.example.data.models.AiGeneratedVideo
 import com.example.data.models.AiVideoSceneShot
 import kotlinx.coroutines.Dispatchers
@@ -48,11 +48,7 @@ object GeminiRepository {
         .build()
 
     private fun getApiKey(): String {
-        return try {
-            BuildConfig.GEMINI_API_KEY
-        } catch (e: Exception) {
-            ""
-        }
+        return BuildConfigAccess.readString("GEMINI_API_KEY")
     }
 
     suspend fun generateSocialContent(

@@ -129,3 +129,23 @@ Include shot directions, punchy voiceover lines, and on-screen text directives.`
     }
   )
 );
+
+// Universal Monetization Engine (UME 1.0) Cloud Functions
+export {
+  umeGetUserState,
+  umeIssueRewardNonce,
+  umeVerifyRewardedAd,
+  umeVerifyPlayPurchase,
+  umeRecordAdEvent,
+  umeCheckAndConsumeAiUsage,
+  umeCreateAffiliateCampaign,
+  umeTrackAffiliateClick,
+  umeListAffiliateCampaigns,
+  umeAdminRecordAffiliateCommission,
+  umeGetRevenueDashboard,
+  umeGetAdminOverview,
+  umeUpdateMonetizationConfig,
+  umeAdminAdjustUser,
+  umeAdMobSsvCallback,
+} from './monetization/endpoints';
+

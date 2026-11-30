@@ -16,8 +16,13 @@ import androidx.car.app.validation.HostValidator
 class MyCarAppService : CarAppService() {
 
     override fun createHostValidator(): HostValidator {
-        // Allows all hosts for development, emulator testing, and broad vehicle compatibility
-        return HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        return if (BuildConfig.DEBUG) {
+            HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        } else {
+            HostValidator.Builder(applicationContext)
+                .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)
+                .build()
+        }
     }
 
     override fun onCreateSession(sessionInfo: SessionInfo): Session {
@@ -68,7 +73,7 @@ class MyCarAppScreen(carContext: CarContext) : Screen(carContext) {
         itemListBuilder.addItem(
             Row.Builder()
                 .setTitle("💰 AdMob & In-App Purchases")
-                .addText("Live ad revenue ($1,428.50) & Watch-to-Earn AI credits.")
+                .addText("Real-time AdMob analytics & Watch-to-Earn AI credits.")
                 .build()
         )
 
@@ -80,7 +85,7 @@ class MyCarAppScreen(carContext: CarContext) : Screen(carContext) {
         )
 
         return ListTemplate.Builder()
-            .setTitle("AI pro 001 — Car Studio")
+            .setTitle("AI Pro oo1 — Car Studio")
             .setSingleList(itemListBuilder.build())
             .setHeaderAction(Action.APP_ICON)
             .build()

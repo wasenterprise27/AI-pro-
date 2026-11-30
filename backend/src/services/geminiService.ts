@@ -1,0 +1,357 @@
+import type { AppConfig } from '../config.js';
+import { logger } from '../utils/logger.js';
+
+const GEMINI_API_ORIGIN = 'https://generativelanguage.googleapis.com';
+const GEMINI_API_BASE = `${GEMINI_API_ORIGIN}/v1beta`;
+
+export interface BatchJobSubmitInput {
+  taskId: string;
+  userId: string;
+  model: string;
+  prompt: string;
+  systemInstruction?: string;
+  displayName?: string;
+}
+
+export interface VideoJobSubmitInput {
+  taskId: string;
+  userId: string;
+  model: string;
+  prompt: string;
+  aspectRatio?: string;
+  durationSeconds?: number;
+}
+
+export interface InteractionJobSubmitInput {
+  taskId: string;
+  userId: string;
+  model: string;
+  input: string;
+  systemInstruction?: string;
+}
+
+export interface GeminiAsyncSubmissionResult {
+  externalResourceName: string;
+  status: 'PENDING' | 'IN_PROGRESS';
+  webhookAttached: boolean;
+  rawResponse: Record<string, unknown>;
+}
+
+export interface StaticWebhookRegistrationInput {
+  uri: string;
+  events: string[];
+}
+
+export class GeminiApiError extends Error {
+  public readonly statusCode: number;
+  public readonly details?: unknown;
+
+  constructor(message: string, statusCode: number, details?: unknown) {
+    super(message);
+    this.name = 'GeminiApiError';
+    this.statusCode = statusCode;
+    this.details = details;
+  }
+}
+
+export function assertAllowedGeminiUrl(urlString: string): URL {
+  const parsed = new URL(urlString);
+  if (parsed.protocol !== 'https:' || parsed.origin !== GEMINI_API_ORIGIN) {
+    throw new GeminiApiError(
+      'Disallowed external resource URL; only https://generativelanguage.googleapis.com is permitted.',
+      400
+    );
+  }
+  return parsed;
+}
+
+export function sanitizeModelName(model: string): string {
+  const cleaned = model.trim().replace(/^models\//, '');
+  if (!/^[a-zA-Z0-9._-]+$/.test(cleaned)) {
+    throw new GeminiApiError('Invalid Gemini model identifier.', 400);
+  }
+  return cleaned;
+}
+
+export class GeminiService {
+  private readonly config: AppConfig;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(config: AppConfig, fetchImpl: typeof fetch = fetch) {
+    this.config = config;
+    this.fetchImpl = fetchImpl;
+  }
+
+  public getWebhookEndpointUrl(): string | null {
+    if (!this.config.publicBaseUrl) return null;
+    try {
+      const parsed = new URL(this.config.publicBaseUrl);
+      if (parsed.protocol !== 'https:') {
+        return null;
+      }
+      return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}/api/gemini-webhook`;
+    } catch {
+      return null;
+    }
+  }
+
+  private requireApiKey(): string {
+    if (!this.config.geminiApiKey) {
+      throw new GeminiApiError(
+        'Server GEMINI_API_KEY is not configured in environment / Secret Manager.',
+        503
+      );
+    }
+    return this.config.geminiApiKey;
+  }
+
+  private buildWebhookConfig(taskId: string, userId: string, taskType: string) {
+    const webhookUri = this.getWebhookEndpointUrl();
+    if (!webhookUri) {
+      return undefined;
+    }
+    return {
+      uris: [webhookUri],
+      user_metadata: {
+        taskId,
+        userId,
+        taskType,
+        app: 'ai-pro-001',
+      },
+    };
+  }
+
+  private async requestJson(
+    url: string,
+    init: { method: string; body?: unknown }
+  ): Promise<Record<string, unknown>> {
+    assertAllowedGeminiUrl(url);
+    const apiKey = this.requireApiKey();
+
+    const response = await this.fetchImpl(url, {
+      method: init.method,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    const text = await response.text();
+    let parsed: Record<string, unknown> = {};
+    if (text) {
+      try {
+        parsed = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        parsed = { rawText: text.slice(0, 1000) };
+      }
+    }
+
+    if (!response.ok) {
+      logger.warn('Gemini API returned non-OK status', {
+        status: response.status,
+        urlPath: new URL(url).pathname,
+      });
+      throw new GeminiApiError(
+        `Gemini API request failed with status ${response.status}.`,
+        response.status >= 500 ? 502 : response.status,
+        parsed
+      );
+    }
+
+    return parsed;
+  }
+
+  /**
+   * Submits an asynchronous Batch API job (`batchGenerateContent`) with official `webhook_config`.
+   * Emits `batch.succeeded`, `batch.failed`, or `batch.expired` webhook notifications.
+   */
+  public async submitBatchJob(input: BatchJobSubmitInput): Promise<GeminiAsyncSubmissionResult> {
+    const model = sanitizeModelName(input.model);
+    const webhookConfig = this.buildWebhookConfig(input.taskId, input.userId, 'BATCH');
+
+    const generateContentRequest: Record<string, unknown> = {
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: input.prompt }],
+        },
+      ],
+    };
+
+    if (input.systemInstruction?.trim()) {
+      generateContentRequest.systemInstruction = {
+        parts: [{ text: input.systemInstruction.trim() }],
+      };
+    }
+
+    const batchPayload: Record<string, unknown> = {
+      displayName: input.displayName || `ai-pro-001-batch-${input.taskId}`,
+      inputConfig: {
+        requests: {
+          requests: [
+            {
+              request: generateContentRequest,
+              metadata: {
+                key: input.taskId,
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    if (webhookConfig) {
+      batchPayload.webhookConfig = webhookConfig;
+    }
+
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:batchGenerateContent`;
+    const rawResponse = await this.requestJson(url, {
+      method: 'POST',
+      body: { batch: batchPayload },
+    });
+
+    const externalResourceName =
+      (typeof rawResponse.name === 'string' && rawResponse.name) ||
+      (typeof (rawResponse.metadata as Record<string, unknown> | undefined)?.batch === 'string'
+        ? ((rawResponse.metadata as Record<string, unknown>).batch as string)
+        : `batches/${input.taskId}`);
+
+    return {
+      externalResourceName,
+      status: 'PENDING',
+      webhookAttached: Boolean(webhookConfig),
+      rawResponse,
+    };
+  }
+
+  /**
+   * Submits a long-running Veo video generation job (`predictLongRunning`).
+   * Supports `video.generated` webhook events when webhook_config / project webhooks are active.
+   */
+  public async submitVideoJob(input: VideoJobSubmitInput): Promise<GeminiAsyncSubmissionResult> {
+    const model = sanitizeModelName(input.model);
+    const webhookConfig = this.buildWebhookConfig(input.taskId, input.userId, 'VIDEO');
+
+    const parameters: Record<string, unknown> = {};
+    if (input.aspectRatio) {
+      parameters.aspectRatio = input.aspectRatio;
+    }
+    if (input.durationSeconds) {
+      parameters.durationSeconds = input.durationSeconds;
+    }
+
+    const body: Record<string, unknown> = {
+      instances: [{ prompt: input.prompt }],
+      parameters,
+    };
+
+    if (webhookConfig) {
+      body.webhookConfig = webhookConfig;
+    }
+
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:predictLongRunning`;
+    const rawResponse = await this.requestJson(url, {
+      method: 'POST',
+      body,
+    });
+
+    const externalResourceName =
+      (typeof rawResponse.name === 'string' && rawResponse.name) ||
+      `operations/${input.taskId}`;
+
+    return {
+      externalResourceName,
+      status: 'IN_PROGRESS',
+      webhookAttached: Boolean(webhookConfig),
+      rawResponse,
+    };
+  }
+
+  /**
+   * Submits an asynchronous Interactions API job (`v1beta/interactions`) with `webhook_config`.
+   * Emits `interaction.completed`, `interaction.failed`, or `interaction.requires_action`.
+   */
+  public async submitInteractionJob(
+    input: InteractionJobSubmitInput
+  ): Promise<GeminiAsyncSubmissionResult> {
+    const model = sanitizeModelName(input.model);
+    const webhookConfig = this.buildWebhookConfig(input.taskId, input.userId, 'INTERACTION');
+
+    const body: Record<string, unknown> = {
+      model,
+      input: input.input,
+      background: true,
+    };
+
+    if (input.systemInstruction?.trim()) {
+      body.system_instruction = input.systemInstruction.trim();
+    }
+    if (webhookConfig) {
+      body.webhook_config = webhookConfig;
+    }
+
+    const url = `${GEMINI_API_BASE}/interactions`;
+    const rawResponse = await this.requestJson(url, {
+      method: 'POST',
+      body,
+    });
+
+    const externalResourceName =
+      (typeof rawResponse.name === 'string' && rawResponse.name) ||
+      (typeof rawResponse.id === 'string' && `interactions/${rawResponse.id}`) ||
+      `interactions/${input.taskId}`;
+
+    return {
+      externalResourceName,
+      status: 'PENDING',
+      webhookAttached: Boolean(webhookConfig),
+      rawResponse,
+    };
+  }
+
+  /**
+   * Fetches an official Gemini resource (e.g., batch job or operation result) server-side.
+   */
+  public async fetchResource(resourceNameOrUrl: string): Promise<Record<string, unknown>> {
+    const targetUrl = resourceNameOrUrl.startsWith('https://')
+      ? resourceNameOrUrl
+      : `${GEMINI_API_BASE}/${resourceNameOrUrl.replace(/^\/+/, '')}`;
+
+    return this.requestJson(targetUrl, { method: 'GET' });
+  }
+
+  /**
+   * Registers a project-level Static Webhook via Gemini WebhookService (`POST /v1beta/webhooks`).
+   * Gemini returns the webhook resource including its `signingSecret` (`whsec_...`).
+   */
+  public async registerStaticWebhook(
+    input: StaticWebhookRegistrationInput
+  ): Promise<Record<string, unknown>> {
+    const parsedUri = new URL(input.uri);
+    if (parsedUri.protocol !== 'https:') {
+      throw new GeminiApiError('Static webhook URI must use HTTPS.', 400);
+    }
+
+    return this.requestJson(`${GEMINI_API_BASE}/webhooks`, {
+      method: 'POST',
+      body: {
+        uri: input.uri,
+        subscribedEvents: input.events,
+      },
+    });
+  }
+
+  public async listStaticWebhooks(): Promise<Record<string, unknown>> {
+    return this.requestJson(`${GEMINI_API_BASE}/webhooks`, { method: 'GET' });
+  }
+
+  public async deleteStaticWebhook(webhookResourceName: string): Promise<Record<string, unknown>> {
+    const cleaned = webhookResourceName.replace(/^\/+/, '');
+    if (!cleaned.startsWith('webhooks/')) {
+      throw new GeminiApiError('Invalid webhook resource name; expected webhooks/<id>.', 400);
+    }
+    return this.requestJson(`${GEMINI_API_BASE}/${cleaned}`, { method: 'DELETE' });
+  }
+}

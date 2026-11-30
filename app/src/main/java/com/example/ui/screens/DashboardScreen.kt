@@ -1,67 +1,156 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.admob.AdMobNativeAdCard
 import com.example.data.admob.NativeAdStyle
-import com.example.data.auth.AuthManager
-import com.example.data.local.SavedContentEntity
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
+
+private data class QuickToolSpec(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val gradient: List<Color>,
+    val tag: String,
+    val onClick: () -> Unit
+)
+
+private data class StudioDirectoryEntry(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val accent: Color,
+    val onClick: () -> Unit
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     viewModel: ContentViewModel,
-    onNavigateToSection: (Int) -> Unit
+    onNavigateToSection: (Int) -> Unit,
+    onOpenPremium: () -> Unit = { onNavigateToSection(10) },
+    onOpenSettings: () -> Unit = { onNavigateToSection(9) },
+    onOpenGoogleTools: () -> Unit = { onNavigateToSection(6) },
+    onOpenViralAuditor: () -> Unit = { onNavigateToSection(8) },
+    onOpenTeleprompter: () -> Unit = { onNavigateToSection(2) }
 ) {
-    val currentUser by AuthManager.currentUser.collectAsState()
-    val savedContent by viewModel.allSavedContent.collectAsState()
-    val planTier by viewModel.userPlanTier.collectAsState()
-    val analyticsList by viewModel.analyticsList.collectAsState()
-    val scheduledPosts by viewModel.allScheduledPosts.collectAsState()
+    var showAllToolsSheet by remember { mutableStateOf(false) }
+    var showExploreFeaturesSheet by remember { mutableStateOf(false) }
 
-    var isHighDensityMode by remember { mutableStateOf(true) }
+    val quickTools = remember(
+        onNavigateToSection,
+        onOpenGoogleTools,
+        onOpenViralAuditor
+    ) {
+        listOf(
+            QuickToolSpec(
+                title = "AI Video Generator",
+                subtitle = "15s, 30s & 60s Reels",
+                icon = Icons.Default.Videocam,
+                gradient = listOf(VibrantPurple, ElectricBlue),
+                tag = "quick_tool_video",
+                onClick = { onNavigateToSection(2) }
+            ),
+            QuickToolSpec(
+                title = "Social Copy & Hooks",
+                subtitle = "Viral Captions & CTAs",
+                icon = Icons.Default.EditNote,
+                gradient = listOf(RoyalBluePrimary, VibrantPurpleDeep),
+                tag = "quick_tool_copy",
+                onClick = { onNavigateToSection(1) }
+            ),
+            QuickToolSpec(
+                title = "Amazon Affiliate Suite",
+                subtitle = "Links & Sales Copy",
+                icon = Icons.Default.ShoppingBag,
+                gradient = listOf(ElectricBlue, Color(0xFF0284C7)),
+                tag = "quick_tool_affiliate",
+                onClick = { onNavigateToSection(7) }
+            ),
+            QuickToolSpec(
+                title = "Google Tools",
+                subtitle = "Drive & Tasks Sync",
+                icon = Icons.Default.CloudQueue,
+                gradient = listOf(Color(0xFF6D28D9), RoyalBluePrimary),
+                tag = "quick_tool_google",
+                onClick = onOpenGoogleTools
+            ),
+            QuickToolSpec(
+                title = "Viral Content Auditor",
+                subtitle = "Score Engagement, Hooks & Hashtags",
+                icon = Icons.Default.AutoGraph,
+                gradient = listOf(RoyalBlueDeep, VibrantPurple, ElectricBlue),
+                tag = "quick_tool_auditor",
+                onClick = onOpenViralAuditor
+            )
+        )
+    }
 
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp),
-        contentPadding = PaddingValues(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        // Authenticated Creator Profile & Account Summary Card
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, IndigoPrimary.copy(alpha = 0.25f)),
-                modifier = Modifier.fillMaxWidth().testTag("user_profile_dashboard_card")
-            ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp)
+                .align(Alignment.TopCenter),
+            contentPadding = PaddingValues(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // 1. BRANDING AND HEADER
+            item {
+                HomeBrandingHeader(
+                    onPremiumClick = onOpenPremium,
+                    onSettingsClick = onOpenSettings
+                )
+            }
+
+            // 2. HERO BANNER
+            item {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    HeroBannerCard(
+                        onStartCreating = { onNavigateToSection(1) }
+                    )
+                }
+            }
+
+            // 3. QUICK TOOLS (5 Interactive Gradient Cards + See All)
+            item {
                 Column(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
@@ -69,610 +158,306 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Text(
+                            text = "Quick Tools",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RoyalBlueDeep
+                        )
+                        TextButton(
+                            onClick = { showAllToolsSheet = true },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("quick_tools_see_all_btn")
                         ) {
-                            Surface(
-                                color = if (currentUser?.authProvider == "Google") Color(0xFF4285F4) else IndigoPrimary,
-                                shape = CircleShape,
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = (currentUser?.name?.take(1) ?: "C").uppercase(),
-                                        color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 18.sp
-                                    )
-                                }
-                            }
-
-                            Column {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = currentUser?.name ?: "Content Creator",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp
-                                    )
-                                    Surface(
-                                        color = EmeraldSuccess.copy(alpha = 0.15f),
-                                        shape = RoundedCornerShape(4.dp)
-                                    ) {
-                                        Text(
-                                            text = if (currentUser?.authProvider == "Google") "GOOGLE AUTH" else "VERIFIED",
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = EmeraldSuccess,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = currentUser?.email ?: "creator@contentgen.ai",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Niche: ${currentUser?.creatorNiche ?: "Viral Content"}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = IndigoPrimaryLight
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = { onNavigateToSection(9) }, // Go to Settings
-                            modifier = Modifier.testTag("dashboard_profile_settings_btn")
-                        ) {
-                            Icon(Icons.Default.ManageAccounts, contentDescription = "Manage Account", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = "See All",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = VibrantPurple
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                tint = VibrantPurple,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
 
-                    // Account Stats Metric Ribbon
+                    // 2x2 Grid for first 4 Quick Tools + 1 Full-Width Featured Quick Tool Card
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        QuickToolGradientCard(
+                            spec = quickTools[0],
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                        QuickToolGradientCard(
+                            spec = quickTools[1],
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        QuickToolGradientCard(
+                            spec = quickTools[2],
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                        QuickToolGradientCard(
+                            spec = quickTools[3],
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+
+                    QuickToolWideGradientCard(spec = quickTools[4])
+                }
+            }
+
+            // 4. TRENDING FEATURES CARD
+            item {
+                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    TrendingFeaturesCard(
+                        onExploreFeatures = { showExploreFeaturesSheet = true },
+                        onOpenVideo = { onNavigateToSection(2) },
+                        onOpenAffiliate = { onNavigateToSection(7) },
+                        onOpenTeleprompter = onOpenTeleprompter,
+                        onOpenSocialCopy = { onNavigateToSection(1) }
+                    )
+                }
+            }
+
+            // Preserved AdMob Native Placement (non-intrusive white card below primary content)
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .shadow(4.dp, RoundedCornerShape(18.dp), spotColor = RoyalBluePrimary.copy(alpha = 0.1f)),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, Color(0xFFE0E7FF))
+                ) {
+                    Box(modifier = Modifier.padding(10.dp)) {
+                        AdMobNativeAdCard(style = NativeAdStyle.COMPACT)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAllToolsSheet) {
+        val allStudios = remember(onNavigateToSection, onOpenGoogleTools, onOpenViralAuditor, onOpenTeleprompter, onOpenPremium, onOpenSettings) {
+            listOf(
+                StudioDirectoryEntry("AI Video Generator", "Create 15s, 30s & 60s video scripts & AI scenes", Icons.Default.Videocam, VibrantPurple) {
+                    showAllToolsSheet = false
+                    onNavigateToSection(2)
+                },
+                StudioDirectoryEntry("Social Copy & Hooks", "Generate hooks, captions, CTAs & hashtags", Icons.Default.EditNote, ElectricBlue) {
+                    showAllToolsSheet = false
+                    onNavigateToSection(1)
+                },
+                StudioDirectoryEntry("Amazon Affiliate Suite", "Product analyzer, sales copy & AdMob tools", Icons.Default.ShoppingBag, RoyalBluePrimary) {
+                    showAllToolsSheet = false
+                    onNavigateToSection(7)
+                },
+                StudioDirectoryEntry("Google Tools", "Google Drive, Tasks & Team Workspaces", Icons.Default.CloudQueue, Color(0xFF6D28D9)) {
+                    showAllToolsSheet = false
+                    onOpenGoogleTools()
+                },
+                StudioDirectoryEntry("Viral Content Auditor", "Score engagement & optimize viral hooks", Icons.Default.AutoGraph, VibrantPurpleDeep) {
+                    showAllToolsSheet = false
+                    onOpenViralAuditor()
+                },
+                StudioDirectoryEntry("Teleprompter + Text-to-Speech", "Full-screen script studio & AI voice narration", Icons.Default.RecordVoiceOver, ElectricBlueBright) {
+                    showAllToolsSheet = false
+                    onOpenTeleprompter()
+                },
+                StudioDirectoryEntry("AI Image Prompts", "Studio product ads, thumbnails & social art", Icons.Default.Palette, VibrantPurple) {
+                    showAllToolsSheet = false
+                    onNavigateToSection(3)
+                },
+                StudioDirectoryEntry("Content Calendar", "Schedule & organize multi-platform posts", Icons.Default.CalendarMonth, RoyalBluePrimary) {
+                    showAllToolsSheet = false
+                    onNavigateToSection(4)
+                },
+                StudioDirectoryEntry("Premium & Monetization", "Plans, wallet, credits & affiliate earnings", Icons.Default.WorkspacePremium, GoldAccentDeep) {
+                    showAllToolsSheet = false
+                    onOpenPremium()
+                },
+                StudioDirectoryEntry("Settings & Account", "Profile, Gemini backend & app preferences", Icons.Default.Settings, RoyalBlueDeep) {
+                    showAllToolsSheet = false
+                    onOpenSettings()
+                }
+            )
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { showAllToolsSheet = false },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "All AI Pro oo1 Tools",
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = RoyalBlueDeep
+                )
+                Text(
+                    text = "Launch any creative studio or productivity tool.",
+                    fontSize = 13.sp,
+                    color = TextSecondaryLight
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                allStudios.forEach { entry ->
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(10.dp),
+                        onClick = entry.onClick,
+                        color = LightCanvasBg,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0xFFE0E7FF)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                                Text("AI Credits", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Icon(Icons.Default.Bolt, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(13.dp))
-                                    Text("${currentUser?.aiCredits ?: 25}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = AmberWarning)
-                                }
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(entry.accent.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(entry.icon, contentDescription = null, tint = entry.accent, modifier = Modifier.size(22.dp))
                             }
-                            VerticalDivider(modifier = Modifier.height(24.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                                Text("Generations", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("${currentUser?.totalGenerations ?: 0}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(entry.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = RoyalBlueDeep)
+                                Text(entry.subtitle, fontSize = 12.sp, color = TextSecondaryLight, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            VerticalDivider(modifier = Modifier.height(24.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                                Text("Saved Drafts", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("${savedContent.size}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = IndigoPrimaryLight)
-                            }
-                            VerticalDivider(modifier = Modifier.height(24.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                                Text("Tier", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(currentUser?.planTier ?: "Pro", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = CyanAccentLight)
-                            }
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = VibrantPurple, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
         }
+    }
 
-        // Compact Hero / Status Banner
-        item {
-            Card(
+    if (showExploreFeaturesSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showExploreFeaturesSheet = false },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("dashboard_hero_card"),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSlateSurface)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    IndigoPrimary.copy(alpha = 0.85f),
-                                    PurpleAccent.copy(alpha = 0.75f),
-                                    CyanAccent.copy(alpha = 0.6f)
-                                )
-                            )
-                        )
-                        .padding(14.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = Color.Black.copy(alpha = 0.35f),
-                                shape = RoundedCornerShape(50)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CyanAccentLight, modifier = Modifier.size(12.dp))
-                                    Text(
-                                        text = "$planTier Active Plan",
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Surface(
-                                    color = if (isHighDensityMode) IndigoPrimaryLight.copy(alpha = 0.3f) else Color.Transparent,
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.clickable { isHighDensityMode = !isHighDensityMode }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            if (isHighDensityMode) Icons.Default.GridView else Icons.Default.ViewAgenda,
-                                            contentDescription = "Toggle Grid Density",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = if (isHighDensityMode) "Compact Grid" else "Standard View",
-                                            color = Color.White,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-
-                                IconButton(
-                                    onClick = { onNavigateToSection(9) },
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .testTag("admin_settings_quick_button")
-                                ) {
-                                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color.White, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-
-                        Text(
-                            text = "AI pro 001 Dashboard",
-                            color = Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Viral campaign metrics matrix & multi-channel social performance at a glance.",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 11.sp
-                        )
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(top = 4.dp)
-                        ) {
-                            Button(
-                                onClick = { onNavigateToSection(1) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = IndigoPrimary),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .testTag("hero_generate_content_btn")
-                            ) {
-                                Icon(Icons.Default.AddCircle, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("New Post", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            }
-
-                            OutlinedButton(
-                                onClick = { onNavigateToSection(2) },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .testTag("hero_video_studio_btn")
-                            ) {
-                                Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("AI Video", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            }
-
-                            OutlinedButton(
-                                onClick = { onNavigateToSection(5) },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Analytics", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Multi-Platform Performance Grid Breakdown
-        item {
-            Text(
-                text = "Multi-Channel Performance Grid",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CompactPlatformCard(
-                        modifier = Modifier.weight(1f),
-                        platform = "TikTok",
-                        views = "124.5K",
-                        likes = "18.9K",
-                        engagement = "8.8%",
-                        revenue = "$420.50",
-                        accentColor = IndigoPrimaryLight,
-                        icon = Icons.Default.Movie
-                    )
-                    CompactPlatformCard(
-                        modifier = Modifier.weight(1f),
-                        platform = "YouTube Shorts",
-                        views = "98.2K",
-                        likes = "14.1K",
-                        engagement = "9.4%",
-                        revenue = "$680.00",
-                        accentColor = RoseError,
-                        icon = Icons.Default.PlayCircle
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CompactPlatformCard(
-                        modifier = Modifier.weight(1f),
-                        platform = "Instagram Reels",
-                        views = "76.4K",
-                        likes = "11.2K",
-                        engagement = "7.6%",
-                        revenue = "$310.20",
-                        accentColor = PurpleAccent,
-                        icon = Icons.Default.CameraAlt
-                    )
-                    CompactPlatformCard(
-                        modifier = Modifier.weight(1f),
-                        platform = "Facebook Video",
-                        views = "42.1K",
-                        likes = "6.8K",
-                        engagement = "6.2%",
-                        revenue = "$185.00",
-                        accentColor = CyanAccent,
-                        icon = Icons.Default.Share
-                    )
-                }
-            }
-        }
-
-        // High-Density AI Launchpad
-        item {
-            Text(
-                text = "Compact AI Launchpad",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    CompactLaunchpadTile(
-                        title = "Copywriter",
-                        subtitle = "Captions & Hooks",
-                        icon = Icons.Default.EditNote,
-                        color = IndigoPrimary,
-                        onClick = { onNavigateToSection(1) },
-                        tag = "launchpad_copywriter"
-                    )
-                }
-                item {
-                    CompactLaunchpadTile(
-                        title = "Video Studio",
-                        subtitle = "TikTok Scripts",
-                        icon = Icons.Default.MovieFilter,
-                        color = PurpleAccent,
-                        onClick = { onNavigateToSection(2) },
-                        tag = "launchpad_video"
-                    )
-                }
-                item {
-                    CompactLaunchpadTile(
-                        title = "Image Studio",
-                        subtitle = "Logos & Banners",
-                        icon = Icons.Default.Palette,
-                        color = CyanAccent,
-                        onClick = { onNavigateToSection(3) },
-                        tag = "launchpad_image"
-                    )
-                }
-                item {
-                    CompactLaunchpadTile(
-                        title = "Affiliate Suite",
-                        subtitle = "Amazon Links",
-                        icon = Icons.Default.ShoppingBag,
-                        color = EmeraldSuccess,
-                        onClick = { onNavigateToSection(7) },
-                        tag = "launchpad_affiliate"
-                    )
-                }
-                item {
-                    CompactLaunchpadTile(
-                        title = "AI Copilot",
-                        subtitle = "Viral Strategy",
-                        icon = Icons.Default.SmartToy,
-                        color = AmberWarning,
-                        onClick = { onNavigateToSection(8) },
-                        tag = "launchpad_copilot"
-                    )
-                }
-            }
-        }
-
-        // AdMob Native Ad Sponsored Placement in Creator Dashboard
-        item {
-            AdMobNativeAdCard(
-                style = NativeAdStyle.COMPACT,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-            )
-        }
-
-        // Recent Saved Content / History
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Recent Drafts & Output",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                TextButton(
-                    onClick = { onNavigateToSection(1) },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.testTag("view_all_content_btn")
-                ) {
-                    Text("Create New", color = IndigoPrimaryLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        if (savedContent.isEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(32.dp),
-                            tint = IndigoPrimaryLight
-                        )
-                        Text(
-                            text = "No saved content yet",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Use the AI Content Generator or Video Studio to create your first viral post!",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(
-                            onClick = { onNavigateToSection(1) },
-                            colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
-                            modifier = Modifier.padding(top = 4.dp),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text("Generate First Post", fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-        } else {
-            items(savedContent.take(4)) { item ->
-                SavedContentCard(
-                    item = item,
-                    onDelete = { viewModel.deleteSavedContent(item.id) },
-                    onFavoriteToggle = { viewModel.toggleFavorite(item.id, item.isFavorite) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun CompactMetricCard(
-    modifier: Modifier = Modifier,
-    label: String,
-    value: String,
-    trend: String,
-    isPositiveTrend: Boolean,
-    icon: ImageVector,
-    accentColor: Color
-) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(10.dp),
-        elevation = CardDefaults.cardElevation(1.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = label,
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1
-                )
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
-            Text(
-                text = value,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Icon(
-                    if (isPositiveTrend) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
-                    contentDescription = null,
-                    tint = if (isPositiveTrend) EmeraldSuccess else RoseError,
-                    modifier = Modifier.size(10.dp)
-                )
-                Text(
-                    text = trend,
-                    fontSize = 9.sp,
-                    color = if (isPositiveTrend) EmeraldSuccess else RoseError,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun CompactPlatformCard(
-    modifier: Modifier = Modifier,
-    platform: String,
-    views: String,
-    likes: String,
-    engagement: String,
-    revenue: String,
-    accentColor: Color,
-    icon: ImageVector
-) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(1.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = platform,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(
+                                Brush.linearGradient(listOf(VibrantPurple, ElectricBlue)),
+                                RoundedCornerShape(12.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(22.dp))
+                    }
+                    Column {
+                        Text(
+                            text = "Trending Features",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RoyalBlueDeep
+                        )
+                        Text(
+                            text = "Jump straight into our highest-performing tools.",
+                            fontSize = 12.sp,
+                            color = TextSecondaryLight
+                        )
+                    }
                 }
-                Surface(
-                    color = accentColor.copy(alpha = 0.15f),
-                    shape = RoundedCornerShape(4.dp)
-                ) {
-                    Text(
-                        text = engagement,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accentColor,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                    )
-                }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text("Views", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(views, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                Column {
-                    Text("Likes", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(likes, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-                Column {
-                    Text("Est. Rev", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(revenue, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EmeraldSuccess)
+                val trendingTargets = listOf(
+                    Triple("15s, 30s and 60s Video Generation", "Create high-retention short-form and ad scripts", Icons.Default.Movie) to {
+                        showExploreFeaturesSheet = false
+                        onNavigateToSection(2)
+                    },
+                    Triple("Amazon Affiliate Product Analyzer", "Turn any product link into viral sales copy", Icons.Default.ShoppingBag) to {
+                        showExploreFeaturesSheet = false
+                        onNavigateToSection(7)
+                    },
+                    Triple("Full-Screen Teleprompter + Text-to-Speech", "Record with live scrolling script & AI narration", Icons.Default.RecordVoiceOver) to {
+                        showExploreFeaturesSheet = false
+                        onOpenTeleprompter()
+                    },
+                    Triple("AI-Powered Social Media Content Generation", "Hooks, captions, CTAs & hashtags in seconds", Icons.Default.Bolt) to {
+                        showExploreFeaturesSheet = false
+                        onNavigateToSection(1)
+                    }
+                )
+
+                trendingTargets.forEach { (meta, action) ->
+                    Surface(
+                        onClick = action,
+                        color = LightCanvasBg,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, Color(0xFFE0E7FF)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(VibrantPurple.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(meta.third, contentDescription = null, tint = VibrantPurple, modifier = Modifier.size(20.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(meta.first, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = RoyalBlueDeep)
+                                Text(meta.second, fontSize = 12.sp, color = TextSecondaryLight)
+                            }
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = VibrantPurple, modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
             }
         }
@@ -680,220 +465,647 @@ fun CompactPlatformCard(
 }
 
 @Composable
-fun CompactLaunchpadTile(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    color: Color,
-    onClick: () -> Unit,
-    tag: String
+private fun HomeBrandingHeader(
+    onPremiumClick: () -> Unit,
+    onSettingsClick: () -> Unit
+) {
+    Surface(
+        color = Color.White,
+        shadowElevation = 4.dp,
+        shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Existing Published App Logo + Exact App Name "AI Pro oo1"
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .shadow(6.dp, RoundedCornerShape(13.dp), spotColor = VibrantPurple)
+                        .clip(RoundedCornerShape(13.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_background),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                        contentDescription = "AI Pro oo1 Logo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scale(1.45f)
+                    )
+                }
+
+                Column {
+                    Text(
+                        text = "AI Pro oo1",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = RoyalBlueDeep,
+                        letterSpacing = (-0.3).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("home_app_title")
+                    )
+                    Text(
+                        text = "Creator Studio",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = VibrantPurple,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Right Actions: Premium Gold Crown Button + Settings Button
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    onClick = onPremiumClick,
+                    shape = RoundedCornerShape(50),
+                    color = Color.Transparent,
+                    border = BorderStroke(1.2.dp, GoldAccent),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .shadow(4.dp, RoundedCornerShape(50), spotColor = GoldAccent.copy(alpha = 0.45f))
+                        .testTag("home_premium_btn")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xFFFFFBEB), Color(0xFFFEF3C7))
+                                )
+                            )
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WorkspacePremium,
+                            contentDescription = "Premium Crown",
+                            tint = GoldAccentDeep,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = "Premium",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RoyalBlueDeep
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onSettingsClick,
+                    shape = CircleShape,
+                    color = LightCanvasBg,
+                    border = BorderStroke(1.dp, Color(0xFFD6DCFF)),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("home_settings_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Settings",
+                            tint = RoyalBlueDeep,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroBannerCard(
+    onStartCreating: () -> Unit
 ) {
     Card(
         modifier = Modifier
-            .width(130.dp)
-            .clickable { onClick() }
-            .testTag(tag),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(12.dp),
-        elevation = CardDefaults.cardElevation(1.dp)
+            .fillMaxWidth()
+            .shadow(14.dp, RoundedCornerShape(24.dp), spotColor = VibrantPurple.copy(alpha = 0.55f))
+            .testTag("dashboard_hero_card"),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
     ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            RoyalBlueDeep,
+                            VibrantPurpleDeep,
+                            VibrantPurple,
+                            ElectricBlue
+                        )
+                    )
+                )
+        ) {
+            // Subtle decorative glow orbs
+            Box(
+                modifier = Modifier
+                    .size(160.dp)
+                    .align(Alignment.TopEnd)
+                    .offset(x = 30.dp, y = (-30).dp)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(ElectricBlueBright.copy(alpha = 0.35f), Color.Transparent)
+                        ),
+                        CircleShape
+                    )
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1.25f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Purple gradient badge: "Powered by Gemini AI"
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(VibrantPurple, Color(0xFF9333EA))
+                                    )
+                                )
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = GoldAccent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Powered by Gemini AI",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Turn Your Ideas into Amazing Content!",
+                        fontSize = 21.sp,
+                        lineHeight = 26.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+
+                    Text(
+                        text = "Videos, Scripts, Captions, and More...",
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = Color.White.copy(alpha = 0.88f)
+                    )
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    // Bright Gold/Yellow "Start Creating" CTA Button
+                    Button(
+                        onClick = onStartCreating,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GoldAccent,
+                            contentColor = GoldButtonText
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("hero_start_creating_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Start Creating",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+
+                // Right Column: AI Robot Illustration + Video & Social Badges
+                Column(
+                    modifier = Modifier.weight(0.85f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(124.dp)
+                            .shadow(10.dp, RoundedCornerShape(22.dp), spotColor = ElectricBlueBright)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_hero_ai_robot),
+                            contentDescription = "AI Pro oo1 Robot Assistant with Video and Social Tools",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = Color.White.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Default.Videocam, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(12.dp))
+                                Text("Video", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                        Surface(
+                            color = Color.White.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, tint = CyanAccentLight, modifier = Modifier.size(12.dp))
+                                Text("Social", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickToolGradientCard(
+    spec: QuickToolSpec,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .heightIn(min = 114.dp)
+            .shadow(8.dp, RoundedCornerShape(20.dp), spotColor = spec.gradient.first().copy(alpha = 0.4f))
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = spec.onClick)
+            .testTag(spec.tag),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.linearGradient(spec.gradient))
+                .padding(14.dp)
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = spec.icon,
+                            contentDescription = spec.title,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = spec.title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = spec.subtitle,
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickToolWideGradientCard(spec: QuickToolSpec) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 76.dp)
+            .shadow(8.dp, RoundedCornerShape(20.dp), spotColor = VibrantPurple.copy(alpha = 0.4f))
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = spec.onClick)
+            .testTag(spec.tag),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.horizontalGradient(spec.gradient))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(13.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = spec.icon,
+                    contentDescription = spec.title,
+                    tint = GoldAccent,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = spec.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White
+                )
+                Text(
+                    text = spec.subtitle,
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.88f)
+                )
+            }
+
+            Surface(
+                color = GoldAccent,
+                shape = CircleShape,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = GoldButtonText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrendingFeaturesCard(
+    onExploreFeatures: () -> Unit,
+    onOpenVideo: () -> Unit,
+    onOpenAffiliate: () -> Unit,
+    onOpenTeleprompter: () -> Unit,
+    onOpenSocialCopy: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(12.dp, RoundedCornerShape(24.dp), spotColor = RoyalBluePrimary.copy(alpha = 0.45f))
+            .testTag("trending_features_card"),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            VibrantPurpleDeep,
+                            VibrantPurple,
+                            RoyalBluePrimary,
+                            ElectricBlue
+                        )
+                    )
+                )
+                .padding(18.dp)
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            color = GoldAccent.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "CREATOR SUITE",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = GoldAccent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                        Text(
+                            text = "Trending Features",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                    }
+
+                    // Clapperboard & Film Reel Video Production Illustration
+                    Box(
+                        modifier = Modifier
+                            .size(84.dp)
+                            .shadow(8.dp, RoundedCornerShape(18.dp), spotColor = RoyalBlueDeep)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_trending_video_prod),
+                            contentDescription = "Video production clapperboard and film reel",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                // Feature highlights
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrendingFeatureRow(
+                        text = "15s, 30s and 60s video generation.",
+                        icon = Icons.Default.Movie,
+                        onClick = onOpenVideo
+                    )
+                    TrendingFeatureRow(
+                        text = "Amazon Affiliate Product Analyzer.",
+                        icon = Icons.Default.ShoppingBag,
+                        onClick = onOpenAffiliate
+                    )
+                    TrendingFeatureRow(
+                        text = "Full-Screen Teleprompter + Text-to-Speech.",
+                        icon = Icons.Default.RecordVoiceOver,
+                        onClick = onOpenTeleprompter
+                    )
+                    TrendingFeatureRow(
+                        text = "AI-powered social media content generation.",
+                        icon = Icons.Default.AutoAwesome,
+                        onClick = onOpenSocialCopy
+                    )
+                }
+
+                Button(
+                    onClick = onExploreFeatures,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GoldAccent,
+                        contentColor = GoldButtonText
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("explore_features_btn")
+                ) {
+                    Text(
+                        text = "Explore Features",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrendingFeatureRow(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = Color.White.copy(alpha = 0.13f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
                     .size(28.dp)
-                    .clip(CircleShape)
-                    .background(color.copy(alpha = 0.15f)),
+                    .background(GoldAccent.copy(alpha = 0.22f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
-            }
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-            Text(subtitle, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-fun StatCard(
-    modifier: Modifier = Modifier,
-    title: String,
-    value: String,
-    subtext: String,
-    icon: ImageVector,
-    iconColor: Color
-) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(14.dp),
-        elevation = CardDefaults.cardElevation(2.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = title,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(16.dp))
-            }
-            Text(
-                text = value,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtext,
-                fontSize = 10.sp,
-                color = EmeraldSuccess,
-                fontWeight = FontWeight.Medium
-            )
-        }
-    }
-}
-
-@Composable
-fun LaunchpadCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    color: Color,
-    onClick: () -> Unit,
-    tag: String
-) {
-    Card(
-        modifier = Modifier
-            .width(160.dp)
-            .clickable { onClick() }
-            .testTag(tag),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(2.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(color.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
-            }
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-            Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-fun SavedContentCard(
-    item: SavedContentEntity,
-    onDelete: () -> Unit,
-    onFavoriteToggle: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(1.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        color = IndigoPrimary.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = item.targetPlatform,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = IndigoPrimaryLight
-                        )
-                    }
-                    Text(
-                        text = item.contentType,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Row {
-                    IconButton(
-                        onClick = onFavoriteToggle,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            if (item.isFavorite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = "Favorite",
-                            tint = if (item.isFavorite) RoseError else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Delete,
-                            contentDescription = "Delete",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = item.title,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            if (item.hookText.isNotBlank()) {
-                Text(
-                    text = item.hookText,
-                    fontSize = 12.sp,
-                    color = CyanAccentLight,
-                    maxLines = 2
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = GoldAccent,
+                    modifier = Modifier.size(16.dp)
                 )
             }
-
-            if (item.mainBodyText.isNotBlank()) {
-                Text(
-                    text = item.mainBodyText,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3
-                )
-            }
+            Text(
+                text = text,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.size(14.dp)
+            )
         }
     }
 }

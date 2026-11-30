@@ -146,20 +146,20 @@
         Google AdMob Authorized Digital Sellers
         <span class="badge">DIRECT</span>
       </h1>
-      <p class="subtitle">Official IAB Tech Lab app-ads.txt configuration for ContentGen AI Pro</p>
+      <p class="subtitle">Official IAB Tech Lab app-ads.txt configuration for AI Pro 001 (<code>com.aistudio.contentgenai.vyrkzp</code>)</p>
     </div>
 
     <div class="card">
       <h2 style="font-size: 16px; margin-bottom: 8px;">Active app-ads.txt Record</h2>
       <p style="font-size: 13px; color: var(--text-muted);">
-        Publish this record at the root of your developer domain to protect your app's AdMob inventory and authorize direct ad monetization.
+        Hosted as plain UTF-8 text at the root of your developer website to authorize Google AdMob inventory for AI Pro 001.
       </p>
 
-      <div class="code-box" id="appAdsText">google.com, pub-2572430667748626, DIRECT, f08c47fec0942fa0</div>
+      <div class="code-box" id="appAdsText">google.com, pub-9757418710068205, DIRECT, f08c47fec0942fa0</div>
 
-      <div style="display: flex; gap: 10px;">
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
         <button class="btn" onclick="copyEntry()">📋 Copy Record</button>
-        <a href="app-ads.txt" download="app-ads.txt" class="btn btn-outline" style="text-decoration: none;">⬇️ Download app-ads.txt File</a>
+        <a href="app-ads.txt" class="btn btn-outline" style="text-decoration: none;">📄 Open Raw app-ads.txt</a>
       </div>
     </div>
 
@@ -180,14 +180,19 @@
             <td>Canonical domain for Google AdMob and Google Ad Manager.</td>
           </tr>
           <tr>
-            <td><strong>AdMob Application ID</strong></td>
-            <td><code>ca-app-pub-2572430667748626~1973658266</code></td>
-            <td>Registered Android App ID in Google AdMob Console.</td>
+            <td><strong>Developer Website</strong></td>
+            <td><code>https://wasenterprise27.github.io/</code></td>
+            <td>Configured Google Play Console Store Settings Website URL.</td>
+          </tr>
+          <tr>
+            <td><strong>Verification Endpoint</strong></td>
+            <td><code>https://wasenterprise27.github.io/app-ads.txt</code></td>
+            <td>Public HTTPS plain-text file crawled by Google AdMob.</td>
           </tr>
           <tr>
             <td><strong>Publisher Account ID</strong></td>
-            <td><code>pub-2572430667748626</code></td>
-            <td>Your verified Google AdMob publisher account identifier.</td>
+            <td><code>pub-9757418710068205</code></td>
+            <td>Your Google AdMob publisher account identifier.</td>
           </tr>
           <tr>
             <td><strong>Relationship</strong></td>
@@ -204,11 +209,11 @@
     </div>
 
     <div class="card">
-      <h2 style="font-size: 16px; margin-bottom: 8px;">How to Deploy to Developer Website</h2>
+      <h2 style="font-size: 16px; margin-bottom: 8px;">How to Deploy to GitHub Pages</h2>
       <ol class="step-list">
-        <li><strong>Ensure your developer website is set in Google Play Console</strong> under <em>Store presence &gt; Store settings &gt; Website</em> (e.g. <code>https://yourdomain.com</code>).</li>
-        <li><strong>Upload the file</strong> to the web root so it resolves at <code>https://yourdomain.com/app-ads.txt</code> with HTTP 200 OK.</li>
-        <li><strong>Check in Google AdMob Console</strong> under <em>Apps &gt; View all apps &gt; app-ads.txt tab</em>. Google's crawler will automatically discover and verify the record.</li>
+        <li><strong>Ensure your developer website is set in Google Play Console</strong> under <em>Store presence &gt; Store settings &gt; Website</em> to <code>https://wasenterprise27.github.io/</code>.</li>
+        <li><strong>Publish this site via GitHub Pages</strong> so the plain-text file resolves at <code>https://wasenterprise27.github.io/app-ads.txt</code> with HTTP 200 OK over HTTPS.</li>
+        <li><strong>Check in Google AdMob Console</strong> under <em>Apps &gt; View all apps &gt; app-ads.txt tab</em> and click <em>Check for updates</em> after GitHub Pages finishes deploying.</li>
       </ol>
     </div>
   </div>

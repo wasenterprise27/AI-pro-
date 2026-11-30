@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.generateVideoScript = exports.generateViralContent = exports.ai = void 0;
+exports.umeAdMobSsvCallback = exports.umeAdminAdjustUser = exports.umeUpdateMonetizationConfig = exports.umeGetAdminOverview = exports.umeGetRevenueDashboard = exports.umeAdminRecordAffiliateCommission = exports.umeListAffiliateCampaigns = exports.umeTrackAffiliateClick = exports.umeCreateAffiliateCampaign = exports.umeCheckAndConsumeAiUsage = exports.umeRecordAdEvent = exports.umeVerifyPlayPurchase = exports.umeVerifyRewardedAd = exports.umeIssueRewardNonce = exports.umeGetUserState = exports.generateVideoScript = exports.generateViralContent = exports.ai = void 0;
 const firebase_1 = require("@genkit-ai/firebase");
 const genkit_1 = require("genkit");
 const googleai_1 = require("@genkit-ai/googleai");
@@ -143,4 +143,21 @@ Include shot directions, punchy voiceover lines, and on-screen text directives.`
         ],
     };
 }));
+// Universal Monetization Engine (UME 1.0) Cloud Functions
+var endpoints_1 = require("./monetization/endpoints");
+Object.defineProperty(exports, "umeGetUserState", { enumerable: true, get: function () { return endpoints_1.umeGetUserState; } });
+Object.defineProperty(exports, "umeIssueRewardNonce", { enumerable: true, get: function () { return endpoints_1.umeIssueRewardNonce; } });
+Object.defineProperty(exports, "umeVerifyRewardedAd", { enumerable: true, get: function () { return endpoints_1.umeVerifyRewardedAd; } });
+Object.defineProperty(exports, "umeVerifyPlayPurchase", { enumerable: true, get: function () { return endpoints_1.umeVerifyPlayPurchase; } });
+Object.defineProperty(exports, "umeRecordAdEvent", { enumerable: true, get: function () { return endpoints_1.umeRecordAdEvent; } });
+Object.defineProperty(exports, "umeCheckAndConsumeAiUsage", { enumerable: true, get: function () { return endpoints_1.umeCheckAndConsumeAiUsage; } });
+Object.defineProperty(exports, "umeCreateAffiliateCampaign", { enumerable: true, get: function () { return endpoints_1.umeCreateAffiliateCampaign; } });
+Object.defineProperty(exports, "umeTrackAffiliateClick", { enumerable: true, get: function () { return endpoints_1.umeTrackAffiliateClick; } });
+Object.defineProperty(exports, "umeListAffiliateCampaigns", { enumerable: true, get: function () { return endpoints_1.umeListAffiliateCampaigns; } });
+Object.defineProperty(exports, "umeAdminRecordAffiliateCommission", { enumerable: true, get: function () { return endpoints_1.umeAdminRecordAffiliateCommission; } });
+Object.defineProperty(exports, "umeGetRevenueDashboard", { enumerable: true, get: function () { return endpoints_1.umeGetRevenueDashboard; } });
+Object.defineProperty(exports, "umeGetAdminOverview", { enumerable: true, get: function () { return endpoints_1.umeGetAdminOverview; } });
+Object.defineProperty(exports, "umeUpdateMonetizationConfig", { enumerable: true, get: function () { return endpoints_1.umeUpdateMonetizationConfig; } });
+Object.defineProperty(exports, "umeAdminAdjustUser", { enumerable: true, get: function () { return endpoints_1.umeAdminAdjustUser; } });
+Object.defineProperty(exports, "umeAdMobSsvCallback", { enumerable: true, get: function () { return endpoints_1.umeAdMobSsvCallback; } });
 //# sourceMappingURL=index.js.map

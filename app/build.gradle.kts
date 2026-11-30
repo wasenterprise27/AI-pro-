@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.contentgenai.vyrkzp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 3
-    versionName = "3.0"
+    versionCode = 10
+    versionName = "10.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

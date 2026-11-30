@@ -17,3 +17,7 @@ local.properties
 .env
 debug.keystore
 bundles/
+backend/node_modules/
+backend/dist/
+backend/dist-test/
+backend/.env

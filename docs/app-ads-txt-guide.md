@@ -1,60 +1,50 @@
-# Google AdMob Authorized Digital Sellers (app-ads.txt) Guide
+# Google AdMob Authorized Digital Sellers (`app-ads.txt`) Guide
 
 ## 1. Application & Publisher Identifiers
-* **Application ID**: `ca-app-pub-2572430667748626~1973658266`
-* **Publisher Account**: `pub-2572430667748626`
+* **Application**: AI Pro 001
 * **Package**: `com.aistudio.contentgenai.vyrkzp`
+* **Publisher Account**: `pub-9757418710068205`
+* **Developer Website**: `https://wasenterprise27.github.io/`
+* **Target Verification URL**: `https://wasenterprise27.github.io/app-ads.txt`
 
 ## 2. Authorized Record
 ```text
-google.com, pub-2572430667748626, DIRECT, f08c47fec0942fa0
+google.com, pub-9757418710068205, DIRECT, f08c47fec0942fa0
 ```
 
 ### Breakdown of Fields:
 | Field | Value | Description |
 |---|---|---|
 | **Domain of the Ad System** | `google.com` | Canonical domain for Google AdMob and Google Ad Manager systems. |
-| **Publisher Account ID** | `pub-2572430667748626` | Your unique Google AdMob publisher account identifier. |
+| **Publisher Account ID** | `pub-9757418710068205` | Your Google AdMob publisher account identifier. |
 | **Relationship** | `DIRECT` | Indicates that you, as the app developer/publisher, directly control the ad inventory and account. |
 | **Certification Authority ID** | `f08c47fec0942fa0` | Google's Trustworthy Accountability Group (TAG) ID. |
 
 ---
 
-## 2. Where to Host `app-ads.txt`
+## 3. GitHub Pages Deployment Instructions
 
-1. **Root Domain Requirement**:
-   Google's crawler fetches the developer website URL declared in your **Google Play Console** app listing:
-   * Go to **Google Play Console** > **Store presence** > **Store settings** > **Website**.
-   * If your website is `https://example.com`, the file MUST be accessible at:
-     ```
-     https://example.com/app-ads.txt
-     ```
-   * If your website is `https://www.example.com`, it must be accessible at:
-     ```
-     https://www.example.com/app-ads.txt
-     ```
+1. **Confirm Repository & Pages Source**:
+   * Push your repository changes (including `docs/app-ads.txt`, `docs/.nojekyll`, and `.github/workflows/jekyll-gh-pages.yml`) to the `main` branch of `wasenterprise27/wasenterprise27.github.io` (or publish `app-ads.txt` directly to the root of your `wasenterprise27.github.io` repository).
+   * In GitHub **Settings → Pages**:
+     * **Recommended (GitHub Actions)**: Set **Source** to **GitHub Actions** (uses `.github/workflows/jekyll-gh-pages.yml` to publish `./docs` as a static site).
+     * **Alternative (Branch Deploy)**: Set **Source** to **Deploy from a branch**, **Branch** to `main`, and **Folder** to `/docs` (or `/ (root)` if deploying the root `app-ads.txt` directly).
+   * Ensure **Enforce HTTPS** is enabled.
 
-2. **File Format & MIME Type**:
-   * Text file encoded in **UTF-8**.
-   * Content-Type: `text/plain`.
-   * HTTP status code must be **200 OK** (not redirected via 301/302 to external sites).
+2. **Verify Google Play Store Developer Website**:
+   * Open **Google Play Console** → **Grow users** → **Store presence** → **Store settings** → **Store listing contact details**.
+   * Confirm **Website** is set to `https://wasenterprise27.github.io/`.
 
----
-
-## 3. How to Verify in Google AdMob Console
-
-1. Sign in to your AdMob account: [https://admob.google.com](https://admob.google.com).
-2. In the sidebar, navigate to **Apps** > **View all apps**.
-3. Click the **app-ads.txt** tab at the top.
-4. Verify your app status:
-   * **Authorized**: Your `app-ads.txt` is verified and active.
-   * **Crawled, but needs attention**: Ensure there are no typos in `pub-2572430667748626`.
-   * **Not found**: Ensure your developer website in Google Play Console is reachable and public.
-5. Click **Check for updates** to trigger an on-demand crawl.
+3. **Verify Browser & HTTP Response**:
+   * Open `https://wasenterprise27.github.io/app-ads.txt` in an incognito browser window (no login required).
+   * Confirm it renders as plain text showing exactly:
+     `google.com, pub-9757418710068205, DIRECT, f08c47fec0942fa0`
 
 ---
 
-## 4. In-App Integration
-* **Asset Location**: `app/src/main/assets/app-ads.txt`
-* **Root Location**: `/app-ads.txt` and `/docs/app-ads.txt`
-* **In-App Management**: Go to **Monetization & Ad Revenue Suite** > **app-ads.txt Authorized Seller** card to view, copy, or update identifiers dynamically.
+## 4. Check Status in Google AdMob Console
+
+1. Sign in to [https://admob.google.com](https://admob.google.com).
+2. Navigate to **Apps** → **View all apps** → **app-ads.txt** tab.
+3. Click **Check for updates** after `https://wasenterprise27.github.io/app-ads.txt` is live and reachable with HTTP `200 OK`.
+4. Wait for Google AdMob's crawler to finish crawling and mark the app as verified (usually within 24 hours once the Play Store developer website and `app-ads.txt` URL are live).

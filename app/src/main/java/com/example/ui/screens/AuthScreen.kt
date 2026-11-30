@@ -4,38 +4,50 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.widget.Toast
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MovieCreation
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.auth.AuthManager
 import com.example.data.auth.AuthState
 import com.example.ui.theme.*
@@ -46,35 +58,22 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AuthScreen(
     onAuthenticated: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
-
     val authState by AuthManager.authState.collectAsState()
 
-    var isSignUpMode by remember { mutableStateOf(true) } // true: Sign Up, false: Log In
-    var fullName by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var isPasswordVisible by remember { mutableStateOf(false) }
-    var selectedNiche by remember { mutableStateOf("Viral TikTok & Reels") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
+    var localErrorMessage by remember { mutableStateOf<String?>(null) }
+    var contentVisible by remember { mutableStateOf(false) }
 
-    val creatorNiches = remember {
-        listOf(
-            "Viral TikTok & Reels",
-            "YouTube Creator",
-            "Affiliate Marketer",
-            "E-Commerce & Brands",
-            "Podcast & Agency",
-            "Digital Products"
-        )
+    val isLoading = authState is AuthState.Loading
+    val displayedError = localErrorMessage ?: (authState as? AuthState.Error)?.message
+
+    LaunchedEffect(Unit) {
+        contentVisible = true
     }
 
     LaunchedEffect(authState) {
@@ -83,193 +82,330 @@ fun AuthScreen(
         }
     }
 
+    val infiniteTransition = rememberInfiniteTransition(label = "welcome_pulse")
+    val glowScale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "logo_glow_scale"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(DarkSlateBg)
-            .windowInsetsPadding(WindowInsets.systemBars)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        RoyalBlueDeep,
+                        VibrantPurpleDeep,
+                        ElectricBlue,
+                        Color(0xFFEEF2FF),
+                        Color.White
+                    )
+                )
+            )
     ) {
-        LazyColumn(
+        // Decorative glowing purple & gold ambiance orbs
+        Box(
+            modifier = Modifier
+                .size(260.dp)
+                .offset(x = (-70).dp, y = (-50).dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            VibrantPurple.copy(alpha = 0.45f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .size(220.dp)
+                .align(Alignment.TopEnd)
+                .offset(x = 65.dp, y = 40.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            GoldAccent.copy(alpha = 0.28f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(vertical = 24.dp),
+                .windowInsetsPadding(WindowInsets.systemBars)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 28.dp)
+                .widthIn(max = 520.dp)
+                .align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Header Logo & Branding
-            item {
+            // Top Branding & Welcome Hero
+            AnimatedVisibility(
+                visible = contentVisible,
+                enter = fadeIn(tween(500)) + slideInVertically(tween(500)) { -32 }
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(top = 10.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(top = 12.dp)
                 ) {
+                    // Existing Published App Logo (Unchanged)
                     Box(
                         modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(IndigoPrimary, PurpleAccent, CyanAccent)
-                                )
-                            ),
+                            .scale(glowScale)
+                            .size(92.dp)
+                            .shadow(18.dp, RoundedCornerShape(26.dp), spotColor = GoldAccent)
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .padding(3.dp)
+                            .clip(RoundedCornerShape(23.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            Icons.Default.AutoAwesome,
-                            contentDescription = "ContentGen AI",
-                            tint = Color.White,
-                            modifier = Modifier.size(36.dp)
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_launcher_background),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                            contentDescription = "AI Pro oo1 Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .scale(1.45f)
                         )
                     }
 
-                    Text(
-                        text = "Infinity Content AI",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
-                    )
-
-                    Text(
-                        text = "The AI-Powered Viral Content Studio for TikTok, YouTube, Instagram & Facebook",
-                        fontSize = 12.sp,
-                        color = TextSecondaryDark,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-            }
-
-            // Auth Mode Toggle (Sign Up vs Log In)
-            item {
-                Surface(
-                    color = DarkSlateSurface,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth().testTag("auth_mode_selector")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    // Gemini + Gold Pill Badge
+                    Surface(
+                        color = Color.White.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.7f))
                     ) {
-                        Surface(
-                            color = if (isSignUpMode) IndigoPrimary else Color.Transparent,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    isSignUpMode = true
-                                    errorMessage = null
-                                }
-                                .testTag("select_signup_tab_btn")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Sign Up (Free)",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSignUpMode) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSignUpMode) Color.White else TextSecondaryDark
-                                )
-                            }
-                        }
-
-                        Surface(
-                            color = if (!isSignUpMode) IndigoPrimary else Color.Transparent,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    isSignUpMode = false
-                                    errorMessage = null
-                                }
-                                .testTag("select_login_tab_btn")
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Log In",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (!isSignUpMode) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (!isSignUpMode) Color.White else TextSecondaryDark
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = GoldAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "AI Pro oo1",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                modifier = Modifier.testTag("welcome_brand_title")
+                            )
                         }
                     }
+
+                    Text(
+                        text = "Welcome to AI Pro oo1.",
+                        fontSize = 30.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("welcome_headline")
+                    )
+
+                    Text(
+                        text = "Your AI-powered content creation platform.",
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.92f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp)
+                            .testTag("welcome_subtitle")
+                    )
                 }
             }
 
-            // Google Authentication Section (Primary 1-Tap Option)
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Center White Rounded Card with Features & Mandatory Google Sign-In
+            AnimatedVisibility(
+                visible = contentVisible,
+                enter = fadeIn(tween(650, delayMillis = 120)) + slideInVertically(tween(650, delayMillis = 120)) { 48 }
+            ) {
+                Surface(
+                    color = Color.White,
+                    shape = RoundedCornerShape(28.dp),
+                    shadowElevation = 16.dp,
+                    border = BorderStroke(1.dp, Color(0xFFE0E7FF)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
+                        Text(
+                            text = "Sign in to access your studio",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RoyalBlueDeep,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Text(
+                            text = "Create viral videos, scripts, social captions, and affiliate campaigns synced to your account.",
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = TextSecondaryLight,
+                            textAlign = TextAlign.Center
+                        )
+
+                        // Quick Highlight Badges
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            WelcomeHighlightRow(
+                                icon = Icons.Default.MovieCreation,
+                                title = "AI Videos, Scripts & Teleprompter",
+                                accent = VibrantPurple
+                            )
+                            WelcomeHighlightRow(
+                                icon = Icons.Default.TrendingUp,
+                                title = "Viral Hooks, Auditor & Affiliate Suite",
+                                accent = ElectricBlue
+                            )
+                            WelcomeHighlightRow(
+                                icon = Icons.Default.VerifiedUser,
+                                title = "Protected Google Account Sync",
+                                accent = GoldAccentDeep
+                            )
+                        }
+
+                        // Error Banner if authentication failed or was cancelled
+                        if (!displayedError.isNullOrBlank()) {
+                            Surface(
+                                color = RoseError.copy(alpha = 0.1f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, RoseError.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auth_error_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = RoseError,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = displayedError,
+                                        fontSize = 12.sp,
+                                        color = RoseError,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Prominent Gold-Accented "Continue with Google" Button
                         Button(
                             onClick = {
                                 val currentActivity = activity ?: context.findActivity()
-                                if (currentActivity != null) {
-                                    isLoading = true
-                                    errorMessage = null
-                                    AuthManager.signInWithGoogle(
-                                        activity = currentActivity,
-                                        onSuccess = {
-                                            isLoading = false
-                                            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                                try {
-                                                    Toast.makeText(context.applicationContext, "🎉 Welcome, ${it.name}! (+100 Google Bonus Credits)", Toast.LENGTH_LONG).show()
-                                                } catch (_: Exception) {}
-                                            }
-                                            onAuthenticated()
-                                        },
-                                        onError = { error ->
-                                            isLoading = false
-                                            errorMessage = error
-                                        }
-                                    )
-                                } else {
-                                    errorMessage = "Activity unavailable for Google Sign-In"
+                                if (currentActivity == null) {
+                                    localErrorMessage = "Unable to start Google Sign-In in the current window."
+                                    return@Button
                                 }
+                                localErrorMessage = null
+                                AuthManager.signInWithGoogle(
+                                    activity = currentActivity,
+                                    onSuccess = { profile ->
+                                        Toast.makeText(
+                                            context.applicationContext,
+                                            "Welcome, ${profile.name}!",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        onAuthenticated()
+                                    },
+                                    onError = { message ->
+                                        localErrorMessage = message
+                                    }
+                                )
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                            shape = RoundedCornerShape(10.dp),
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GoldAccent,
+                                contentColor = RoyalBlueDeep,
+                                disabledContainerColor = GoldAccent.copy(alpha = 0.65f),
+                                disabledContentColor = RoyalBlueDeep
+                            ),
+                            elevation = ButtonDefaults.buttonElevation(
+                                defaultElevation = 6.dp,
+                                pressedElevation = 2.dp
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .heightIn(min = 56.dp)
                                 .testTag("google_auth_btn")
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Surface(
-                                    color = Color(0xFF4285F4),
-                                    shape = CircleShape,
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    color = RoyalBlueDeep,
+                                    strokeWidth = 2.5.dp,
                                     modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "Connecting Google Account...",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = RoyalBlueDeep
+                                )
+                            } else {
+                                Surface(
+                                    color = Color.White,
+                                    shape = CircleShape,
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier.size(28.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text("G", color = Color.White, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                        Text(
+                                            text = "G",
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color(0xFF4285F4)
+                                        )
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(10.dp))
+                                Spacer(modifier = Modifier.width(12.dp))
                                 Text(
-                                    text = if (isSignUpMode) "Sign Up with Google" else "Continue with Google",
-                                    color = Color(0xFF1F1F1F),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
+                                    text = "Continue with Google",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = RoyalBlueDeep
                                 )
                             }
                         }
@@ -278,259 +414,86 @@ fun AuthScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Default.Stars, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(14.dp))
+                            Icon(
+                                imageVector = Icons.Default.Shield,
+                                contentDescription = null,
+                                tint = VibrantPurple,
+                                modifier = Modifier.size(14.dp)
+                            )
                             Text(
-                                text = "Instant access + 100 Free Pro AI Credits",
+                                text = "Official Google Sign-In • Powered by Firebase Auth",
                                 fontSize = 11.sp,
-                                color = TextSecondaryDark
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Divider "OR WITH EMAIL"
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    Text(
-                        text = if (isSignUpMode) "OR REGISTER WITH EMAIL" else "OR LOG IN WITH EMAIL",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextSecondaryDark
-                    )
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                }
-            }
-
-            // Error Message Banner if any
-            if (errorMessage != null) {
-                item {
-                    Surface(
-                        color = RoseError.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, RoseError.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = RoseError, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = errorMessage ?: "",
-                                color = RoseError,
-                                fontSize = 12.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Sign Up or Log In Form Inputs
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Full Name (Only in Sign Up Mode)
-                        if (isSignUpMode) {
-                            OutlinedTextField(
-                                value = fullName,
-                                onValueChange = { fullName = it },
-                                label = { Text("Full Name / Creator Name") },
-                                placeholder = { Text("e.g. Stephen W.") },
-                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("auth_fullname_input"),
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                        }
-
-                        // Email
-                        OutlinedTextField(
-                            value = email,
-                            onValueChange = { email = it },
-                            label = { Text("Email Address") },
-                            placeholder = { Text("creator@gmail.com") },
-                            leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("auth_email_input"),
-                            shape = RoundedCornerShape(10.dp)
-                        )
-
-                        // Password
-                        OutlinedTextField(
-                            value = password,
-                            onValueChange = { password = it },
-                            label = { Text("Password") },
-                            placeholder = { Text("••••••••") },
-                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                            trailingIcon = {
-                                IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
-                                    Icon(
-                                        if (isPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                        contentDescription = "Toggle password"
-                                    )
-                                }
-                            },
-                            visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (isSignUpMode) ImeAction.Next else ImeAction.Done),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("auth_password_input"),
-                            shape = RoundedCornerShape(10.dp)
-                        )
-
-                        // Creator Niche Selection (Sign Up only)
-                        if (isSignUpMode) {
-                            Text(
-                                text = "Select Your Primary Content Focus",
-                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = TextSecondaryLight
                             )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(creatorNiches) { niche ->
-                                    FilterChip(
-                                        selected = selectedNiche == niche,
-                                        onClick = { selectedNiche = niche },
-                                        label = { Text(niche, fontSize = 11.sp) },
-                                        leadingIcon = if (selectedNiche == niche) {
-                                            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                                        } else null
-                                    )
-                                }
-                            }
-                        }
-
-                        // Submit Button
-                        Button(
-                            onClick = {
-                                errorMessage = null
-                                isLoading = true
-                                if (isSignUpMode) {
-                                    AuthManager.signUpWithEmail(
-                                        name = fullName,
-                                        email = email,
-                                        password = password,
-                                        creatorNiche = selectedNiche,
-                                        onSuccess = { user ->
-                                            isLoading = false
-                                            Toast.makeText(context.applicationContext, "🎉 Account created! Welcome, ${user.name}!", Toast.LENGTH_SHORT).show()
-                                            onAuthenticated()
-                                        },
-                                        onError = { err ->
-                                            isLoading = false
-                                            errorMessage = err
-                                        }
-                                    )
-                                } else {
-                                    AuthManager.signInWithEmail(
-                                        email = email,
-                                        password = password,
-                                        onSuccess = { user ->
-                                            isLoading = false
-                                            Toast.makeText(context.applicationContext, "👋 Welcome back, ${user.name}!", Toast.LENGTH_SHORT).show()
-                                            onAuthenticated()
-                                        },
-                                        onError = { err ->
-                                            isLoading = false
-                                            errorMessage = err
-                                        }
-                                    )
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("auth_submit_btn"),
-                            colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
-                            shape = RoundedCornerShape(10.dp),
-                            enabled = !isLoading
-                        ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            } else {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        if (isSignUpMode) Icons.Default.PersonAdd else Icons.Default.Login,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = if (isSignUpMode) "Create Creator Account" else "Log In to Dashboard",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
-                                    )
-                                }
-                            }
                         }
                     }
                 }
             }
 
-            // Quick Demo Creator Access / Guest Mode
-            item {
-                OutlinedButton(
-                    onClick = {
-                        isLoading = true
-                        AuthManager.signInDemoUser { user ->
-                            isLoading = false
-                            Toast.makeText(context.applicationContext, "Logged in as Demo Creator: ${user.name}", Toast.LENGTH_SHORT).show()
-                            onAuthenticated()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("auth_demo_access_btn"),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.Default.Bolt, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Instant Demo Creator Access (1-Click Test)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                }
-            }
+            Spacer(modifier = Modifier.height(18.dp))
 
-            // Footer Security & Terms
-            item {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(top = 8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(12.dp))
-                        Text(
-                            text = "256-Bit SSL Encrypted • Powered by Google Cloud & Firebase",
-                            fontSize = 10.sp,
-                            color = TextSecondaryDark
-                        )
-                    }
-                    Text(
-                        text = "By signing up, you agree to our Terms of Service & Privacy Policy.",
-                        fontSize = 9.sp,
-                        color = TextSecondaryDark.copy(alpha = 0.7f),
-                        textAlign = TextAlign.Center
-                    )
-                }
+            // Footer Compliance Note
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(bottom = 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = VibrantPurple,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "Secure token verification • Passwords are never stored",
+                    fontSize = 11.sp,
+                    color = TextSecondaryLight,
+                    textAlign = TextAlign.Center
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeHighlightRow(
+    icon: ImageVector,
+    title: String,
+    accent: Color
+) {
+    Surface(
+        color = LightCanvasBg,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Color(0xFFE0E7FF)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .background(accent.copy(alpha = 0.14f), RoundedCornerShape(9.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = RoyalBlueDeep
+            )
         }
     }
 }

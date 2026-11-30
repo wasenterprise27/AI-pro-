@@ -46,12 +46,12 @@ data class AdvertisingIdDetails(
 )
 
 data class AdMobStats(
-    val impressions: Int = 1842,
-    val clicks: Int = 126,
-    val ctr: Double = 6.84,
-    val ecpm: Double = 4.25,
-    val estimatedRevenue: Double = 7.83,
-    val rewardedCreditsGranted: Int = 38
+    val impressions: Int = 0,
+    val clicks: Int = 0,
+    val ctr: Double = 0.0,
+    val ecpm: Double = 0.0,
+    val estimatedRevenue: Double = 0.0,
+    val rewardedCreditsGranted: Int = 0
 )
 
 object AdMobManager {
@@ -107,7 +107,7 @@ object AdMobManager {
         get() {
             val custom = _customAppId.value
             if (!custom.isNullOrBlank()) return custom
-            val configId = try { com.example.BuildConfig.ADMOB_APP_ID } catch (_: Exception) { "" }
+            val configId = com.example.util.BuildConfigAccess.readString("ADMOB_APP_ID")
             return if (!_isTestMode.value && configId.isNotBlank() && configId != "ADMOB_APP_ID") configId else LIVE_APP_ID
         }
 
@@ -115,7 +115,7 @@ object AdMobManager {
         get() {
             val custom = _customBannerId.value
             if (!custom.isNullOrBlank()) return custom
-            val configId = try { com.example.BuildConfig.ADMOB_BANNER_ID } catch (_: Exception) { "" }
+            val configId = com.example.util.BuildConfigAccess.readString("ADMOB_BANNER_ID")
             return if (!_isTestMode.value && configId.isNotBlank() && configId != "ADMOB_BANNER_ID") configId else TEST_BANNER_AD_UNIT_ID
         }
 
@@ -123,7 +123,7 @@ object AdMobManager {
         get() {
             val custom = _customInterstitialId.value
             if (!custom.isNullOrBlank()) return custom
-            val configId = try { com.example.BuildConfig.ADMOB_INTERSTITIAL_ID } catch (_: Exception) { "" }
+            val configId = com.example.util.BuildConfigAccess.readString("ADMOB_INTERSTITIAL_ID")
             return if (!_isTestMode.value && configId.isNotBlank() && configId != "ADMOB_INTERSTITIAL_ID") configId else TEST_INTERSTITIAL_AD_UNIT_ID
         }
 
@@ -131,7 +131,7 @@ object AdMobManager {
         get() {
             val custom = _customRewardedId.value
             if (!custom.isNullOrBlank()) return custom
-            val configId = try { com.example.BuildConfig.ADMOB_REWARDED_ID } catch (_: Exception) { "" }
+            val configId = com.example.util.BuildConfigAccess.readString("ADMOB_REWARDED_ID")
             return if (!_isTestMode.value && configId.isNotBlank() && configId != "ADMOB_REWARDED_ID") configId else TEST_REWARDED_AD_UNIT_ID
         }
 
@@ -139,7 +139,7 @@ object AdMobManager {
         get() {
             val custom = _customNativeId.value
             if (!custom.isNullOrBlank()) return custom
-            val configId = try { com.example.BuildConfig.ADMOB_NATIVE_ID } catch (_: Exception) { "" }
+            val configId = com.example.util.BuildConfigAccess.readString("ADMOB_NATIVE_ID")
             return if (!_isTestMode.value && configId.isNotBlank() && configId != "ADMOB_NATIVE_ID") configId else TEST_NATIVE_AD_UNIT_ID
         }
 

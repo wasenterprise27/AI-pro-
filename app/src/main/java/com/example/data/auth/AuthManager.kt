@@ -4,34 +4,45 @@ import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
-import androidx.credentials.CustomCredential
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import com.example.R
+import com.example.data.firebase.FirebaseManager
+import com.example.data.local.AppDatabase
+import com.example.data.local.UserProfileEntity
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.security.MessageDigest
-import java.util.UUID
 
 data class UserProfile(
     val uid: String,
     val name: String,
     val email: String,
     val photoUrl: String? = null,
-    val authProvider: String = "Email", // "Google", "Email", "Demo"
+    val authProvider: String = "Google",
     val creatorNiche: String = "Viral Content Creator",
     val planTier: String = "Pro",
-    val aiCredits: Int = 25,
+    val aiCredits: Int = 100,
     val totalGenerations: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
 )
@@ -49,8 +60,15 @@ object AuthManager {
     private const val KEY_USER_DATA = "key_user_data"
     private const val KEY_IS_LOGGED_IN = "key_is_logged_in"
 
+    private var appContext: Context? = null
     private lateinit var prefs: SharedPreferences
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private var appDatabase: AppDatabase? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val firebaseAuth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
+    private var authListenerAttached = false
+    @Volatile
+    private var explicitlySignedOut = false
 
     private val _currentUser = MutableStateFlow<UserProfile?>(null)
     val currentUser: StateFlow<UserProfile?> = _currentUser.asStateFlow()
@@ -58,44 +76,342 @@ object AuthManager {
     private val _authState = MutableStateFlow<AuthState>(AuthState.Unauthenticated)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
-    fun init(context: Context) {
-        if (!::prefs.isInitialized) {
-            prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            loadSavedSession()
-        }
-    }
-
-    private fun loadSavedSession() {
-        val isLoggedIn = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
-        val jsonStr = prefs.getString(KEY_USER_DATA, null)
-
-        if (isLoggedIn && !jsonStr.isNullOrEmpty()) {
-            try {
-                val json = JSONObject(jsonStr)
-                val user = UserProfile(
-                    uid = json.getString("uid"),
-                    name = json.getString("name"),
-                    email = json.getString("email"),
-                    photoUrl = if (json.has("photoUrl") && !json.isNull("photoUrl")) json.getString("photoUrl") else null,
-                    authProvider = json.optString("authProvider", "Email"),
-                    creatorNiche = json.optString("creatorNiche", "Viral Content Creator"),
-                    planTier = json.optString("planTier", "Pro"),
-                    aiCredits = json.optInt("aiCredits", 25),
-                    totalGenerations = json.optInt("totalGenerations", 0),
-                    createdAt = json.optLong("createdAt", System.currentTimeMillis())
-                )
-                _currentUser.value = user
-                _authState.value = AuthState.Authenticated(user)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to deserialize saved user session", e)
-                _authState.value = AuthState.Unauthenticated
+    private val authStateListener = FirebaseAuth.AuthStateListener { auth ->
+        val fbUser = auth.currentUser
+        if (fbUser == null) {
+            if (_currentUser.value != null || _authState.value is AuthState.Authenticated) {
+                clearSessionStateOnly()
             }
         } else {
-            _authState.value = AuthState.Unauthenticated
+            val active = _currentUser.value
+            if (active == null || active.uid != fbUser.uid) {
+                scope.launch {
+                    val hydrated = hydrateAndSyncUser(fbUser)
+                    _currentUser.value = hydrated
+                    _authState.value = AuthState.Authenticated(hydrated)
+                }
+            }
         }
     }
 
-    private fun persistSession(user: UserProfile) {
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        if (!::prefs.isInitialized) {
+            prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        }
+        if (appDatabase == null) {
+            appDatabase = AppDatabase.getDatabase(context.applicationContext)
+        }
+        if (!authListenerAttached) {
+            try {
+                firebaseAuth.addAuthStateListener(authStateListener)
+                authListenerAttached = true
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to attach FirebaseAuth listener", e)
+            }
+        }
+        syncWithCurrentFirebaseSession()
+    }
+
+    private fun syncWithCurrentFirebaseSession() {
+        val fbUser = try {
+            firebaseAuth.currentUser
+        } catch (e: Exception) {
+            Log.w(TAG, "FirebaseAuth unavailable during session check", e)
+            null
+        }
+
+        if (fbUser == null) {
+            // Mandatory Google Auth: never restore a non-Firebase or stale local session.
+            clearSessionStateOnly()
+            return
+        }
+
+        val cached = readCachedSessionIfMatching(fbUser.uid)
+        val immediate = buildProfileFromFirebaseUser(
+            fbUser = fbUser,
+            existingProfile = cached
+        )
+        _currentUser.value = immediate
+        _authState.value = AuthState.Authenticated(immediate)
+
+        scope.launch {
+            val hydrated = hydrateAndSyncUser(fbUser)
+            _currentUser.value = hydrated
+            _authState.value = AuthState.Authenticated(hydrated)
+        }
+    }
+
+    private fun readCachedSessionIfMatching(expectedUid: String): UserProfile? {
+        if (!::prefs.isInitialized) return null
+        val isLoggedIn = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
+        val jsonStr = prefs.getString(KEY_USER_DATA, null)
+        if (!isLoggedIn || jsonStr.isNullOrBlank()) return null
+
+        return try {
+            val json = JSONObject(jsonStr)
+            val uid = json.optString("uid")
+            if (uid != expectedUid) return null
+            UserProfile(
+                uid = uid,
+                name = json.optString("name", "Google Creator"),
+                email = json.optString("email", ""),
+                photoUrl = if (json.has("photoUrl") && !json.isNull("photoUrl")) json.getString("photoUrl") else null,
+                authProvider = "Google",
+                creatorNiche = json.optString("creatorNiche", "Viral Content Creator"),
+                planTier = json.optString("planTier", "Pro"),
+                aiCredits = json.optInt("aiCredits", 100),
+                totalGenerations = json.optInt("totalGenerations", 0),
+                createdAt = json.optLong("createdAt", System.currentTimeMillis())
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Ignoring unreadable cached session", e)
+            null
+        }
+    }
+
+    private fun clearSessionStateOnly() {
+        _currentUser.value = null
+        if (_authState.value !is AuthState.Error) {
+            _authState.value = AuthState.Unauthenticated
+        }
+        if (::prefs.isInitialized) {
+            prefs.edit()
+                .putBoolean(KEY_IS_LOGGED_IN, false)
+                .remove(KEY_USER_DATA)
+                .apply()
+        }
+    }
+
+    /**
+     * Optional silent sign-in on startup for returning users who already authorized this app.
+     * Never runs immediately after an explicit sign-out and never throws UI errors if unavailable.
+     */
+    suspend fun attemptSilentGoogleSignIn(context: Context) {
+        if (explicitlySignedOut) return
+        val existingFbUser = try {
+            firebaseAuth.currentUser
+        } catch (_: Exception) {
+            null
+        }
+        if (existingFbUser != null) return
+
+        val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull().orEmpty()
+        if (clientId.isBlank()) return
+
+        try {
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(true)
+                .setServerClientId(clientId)
+                .setAutoSelectEnabled(true)
+                .build()
+
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(googleIdOption)
+                .build()
+
+            val credentialManager = CredentialManager.create(context)
+            val result = credentialManager.getCredential(request = request, context = context)
+            val credential = result.credential
+            if (credential is CustomCredential &&
+                credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+            ) {
+                val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
+                if (googleCred.idToken.isNotBlank()) {
+                    val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
+                    val authResult = firebaseAuth.signInWithCredential(firebaseCred).await()
+                    val fbUser = authResult.user ?: return
+                    val profile = hydrateAndSyncUser(
+                        fbUser = fbUser,
+                        overrideName = googleCred.displayName,
+                        overrideEmail = googleCred.id,
+                        overridePhotoUrl = googleCred.profilePictureUri?.toString()
+                    )
+                    _currentUser.value = profile
+                    _authState.value = AuthState.Authenticated(profile)
+                }
+            }
+        } catch (_: NoCredentialException) {
+            // Normal state when no pre-authorized account is cached.
+        } catch (_: GetCredentialCancellationException) {
+            // User dismissed silent prompt.
+        } catch (e: Exception) {
+            Log.d(TAG, "Silent Google sign-in skipped: ${e.message}")
+        }
+    }
+
+    /**
+     * Interactive official Google Sign-In flow triggered by "Continue with Google".
+     * Validates the Google ID Token with Firebase Authentication and creates/restores the user profile.
+     */
+    fun signInWithGoogle(
+        activity: Activity,
+        onSuccess: (UserProfile) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        explicitlySignedOut = false
+        _authState.value = AuthState.Loading
+
+        scope.launch {
+            try {
+                val clientId = activity.getString(R.string.default_web_client_id)
+                if (clientId.isBlank()) {
+                    val msg = "Google Sign-In configuration is missing (default_web_client_id)."
+                    _authState.value = AuthState.Error(msg)
+                    withContext(Dispatchers.Main) { onError(msg) }
+                    return@launch
+                }
+
+                val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId)
+                    .build()
+
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInWithGoogleOption)
+                    .build()
+
+                val credentialManager = CredentialManager.create(activity)
+                val result: GetCredentialResponse = credentialManager.getCredential(
+                    request = request,
+                    context = activity
+                )
+
+                val credential = result.credential
+                if (credential !is CustomCredential ||
+                    credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                ) {
+                    val msg = "Unsupported credential type returned by Google."
+                    _authState.value = AuthState.Error(msg)
+                    withContext(Dispatchers.Main) { onError(msg) }
+                    return@launch
+                }
+
+                val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
+                val idToken = googleCred.idToken
+                if (idToken.isBlank()) {
+                    val msg = "Google authentication token was empty. Please try again."
+                    _authState.value = AuthState.Error(msg)
+                    withContext(Dispatchers.Main) { onError(msg) }
+                    return@launch
+                }
+
+                val firebaseCred = GoogleAuthProvider.getCredential(idToken, null)
+                val authResult = firebaseAuth.signInWithCredential(firebaseCred).await()
+                val fbUser = authResult.user
+                    ?: throw IllegalStateException("Firebase authentication completed without a valid user.")
+
+                val profile = hydrateAndSyncUser(
+                    fbUser = fbUser,
+                    overrideName = googleCred.displayName,
+                    overrideEmail = googleCred.id,
+                    overridePhotoUrl = googleCred.profilePictureUri?.toString()
+                )
+
+                _currentUser.value = profile
+                _authState.value = AuthState.Authenticated(profile)
+
+                withContext(Dispatchers.Main) {
+                    onSuccess(profile)
+                }
+            } catch (e: GetCredentialCancellationException) {
+                Log.w(TAG, "User cancelled Google Sign-In", e)
+                _authState.value = AuthState.Unauthenticated
+                withContext(Dispatchers.Main) {
+                    onError("Sign-in cancelled. Tap Continue with Google when you are ready.")
+                }
+            } catch (e: NoCredentialException) {
+                Log.w(TAG, "No Google accounts found on device", e)
+                val msg = "No Google Account found on this device. Add a Google Account in Settings and try again."
+                _authState.value = AuthState.Error(msg)
+                withContext(Dispatchers.Main) { onError(msg) }
+            } catch (e: GetCredentialException) {
+                Log.e(TAG, "Credential Manager error during Google Sign-In", e)
+                val msg = "Google Sign-In failed: ${e.errorMessage ?: e.localizedMessage ?: "Please try again."}"
+                _authState.value = AuthState.Error(msg)
+                withContext(Dispatchers.Main) { onError(msg) }
+            } catch (e: Exception) {
+                Log.e(TAG, "Firebase Google authentication error", e)
+                val msg = "Unable to verify Google account: ${e.localizedMessage ?: "Please check your connection and try again."}"
+                _authState.value = AuthState.Error(msg)
+                withContext(Dispatchers.Main) { onError(msg) }
+            }
+        }
+    }
+
+    private suspend fun hydrateAndSyncUser(
+        fbUser: FirebaseUser,
+        overrideName: String? = null,
+        overrideEmail: String? = null,
+        overridePhotoUrl: String? = null
+    ): UserProfile {
+        val dao = appDatabase?.contentDao()
+        val localEntity = runCatching { dao?.getUserProfile(fbUser.uid) }.getOrNull()
+        val localProfile = localEntity?.toUserProfile()
+        val cachedProfile = readCachedSessionIfMatching(fbUser.uid)
+        val cloudProfile = runCatching { FirebaseManager.fetchUserProfile(fbUser.uid) }.getOrNull()
+
+        val existing = cloudProfile ?: localProfile ?: cachedProfile
+        val merged = buildProfileFromFirebaseUser(
+            fbUser = fbUser,
+            existingProfile = existing,
+            overrideName = overrideName,
+            overrideEmail = overrideEmail,
+            overridePhotoUrl = overridePhotoUrl
+        )
+
+        persistProfileLocallyAndCloud(merged)
+        return merged
+    }
+
+    internal fun buildProfileFromFirebaseUser(
+        fbUser: FirebaseUser,
+        existingProfile: UserProfile? = null,
+        overrideName: String? = null,
+        overrideEmail: String? = null,
+        overridePhotoUrl: String? = null
+    ): UserProfile {
+        val resolvedName = overrideName?.takeIf { it.isNotBlank() }
+            ?: fbUser.displayName?.takeIf { it.isNotBlank() }
+            ?: existingProfile?.name?.takeIf { it.isNotBlank() }
+            ?: fbUser.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: "AI Pro Creator"
+
+        val resolvedEmail = fbUser.email?.takeIf { it.isNotBlank() }
+            ?: overrideEmail?.takeIf { it.isNotBlank() }
+            ?: existingProfile?.email
+            ?: ""
+
+        val resolvedPhoto = overridePhotoUrl?.takeIf { it.isNotBlank() }
+            ?: fbUser.photoUrl?.toString()?.takeIf { it.isNotBlank() }
+            ?: existingProfile?.photoUrl
+
+        return UserProfile(
+            uid = fbUser.uid,
+            name = resolvedName,
+            email = resolvedEmail,
+            photoUrl = resolvedPhoto,
+            authProvider = "Google",
+            creatorNiche = existingProfile?.creatorNiche ?: "Viral Content Creator",
+            planTier = existingProfile?.planTier ?: "Pro",
+            aiCredits = existingProfile?.aiCredits ?: 100,
+            totalGenerations = existingProfile?.totalGenerations ?: 0,
+            createdAt = existingProfile?.createdAt ?: System.currentTimeMillis()
+        )
+    }
+
+    private fun persistProfileLocallyAndCloud(user: UserProfile) {
+        persistSessionPrefs(user)
+        scope.launch {
+            runCatching {
+                appDatabase?.contentDao()?.upsertUserProfile(user.toEntity())
+            }.onFailure {
+                Log.w(TAG, "Unable to persist profile to Room", it)
+            }
+            FirebaseManager.syncUserProfile(user)
+        }
+    }
+
+    private fun persistSessionPrefs(user: UserProfile) {
+        if (!::prefs.isInitialized) return
         try {
             val json = JSONObject().apply {
                 put("uid", user.uid)
@@ -118,213 +434,40 @@ object AuthManager {
         }
     }
 
-    fun signUpWithEmail(
-        name: String,
-        email: String,
-        password: String,
-        creatorNiche: String,
-        onSuccess: (UserProfile) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        if (name.isBlank() || email.isBlank() || password.isBlank()) {
-            onError("Please fill in all fields (Name, Email, Password).")
-            return
-        }
-        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-            onError("Please enter a valid email address.")
-            return
-        }
-        if (password.length < 6) {
-            onError("Password must be at least 6 characters.")
-            return
-        }
-
-        _authState.value = AuthState.Loading
+    fun signOut(context: Context? = null, onComplete: (() -> Unit)? = null) {
+        explicitlySignedOut = true
         scope.launch {
-            val user = UserProfile(
-                uid = "usr_" + UUID.randomUUID().toString().take(10),
-                name = name.trim(),
-                email = email.trim().lowercase(),
-                photoUrl = null,
-                authProvider = "Email",
-                creatorNiche = creatorNiche,
-                planTier = "Pro",
-                aiCredits = 50, // Initial bonus credits
-                totalGenerations = 0,
-                createdAt = System.currentTimeMillis()
-            )
-            _currentUser.value = user
-            _authState.value = AuthState.Authenticated(user)
-            persistSession(user)
-            withContext(Dispatchers.Main) {
-                onSuccess(user)
-            }
-        }
-    }
-
-    fun signInWithEmail(
-        email: String,
-        password: String,
-        onSuccess: (UserProfile) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        if (email.isBlank() || password.isBlank()) {
-            onError("Please enter both email and password.")
-            return
-        }
-        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-            onError("Please enter a valid email address.")
-            return
-        }
-
-        _authState.value = AuthState.Loading
-        scope.launch {
-            // Reconstruct or create signed in profile
-            val derivedName = email.substringBefore("@")
-                .replace(".", " ")
-                .split(" ")
-                .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-
-            val user = UserProfile(
-                uid = "usr_" + hashString(email).take(10),
-                name = derivedName.ifBlank { "Content Creator" },
-                email = email.trim().lowercase(),
-                photoUrl = null,
-                authProvider = "Email",
-                creatorNiche = "Viral Content Creator",
-                planTier = "Pro",
-                aiCredits = 35,
-                totalGenerations = 3,
-                createdAt = System.currentTimeMillis()
-            )
-            _currentUser.value = user
-            _authState.value = AuthState.Authenticated(user)
-            persistSession(user)
-            withContext(Dispatchers.Main) {
-                onSuccess(user)
-            }
-        }
-    }
-
-    fun signInWithGoogle(
-        activity: Activity,
-        onSuccess: (UserProfile) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        _authState.value = AuthState.Loading
-
-        scope.launch {
-            try {
-                val credentialManager = CredentialManager.create(activity)
-                
-                // Attempt standard Google ID Credential request
-                val googleIdOption = GetGoogleIdOption.Builder()
-                    .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId("748036998873-dummy-google-client.apps.googleusercontent.com")
-                    .setAutoSelectEnabled(false)
-                    .build()
-
-                val request = GetCredentialRequest.Builder()
-                    .addCredentialOption(googleIdOption)
-                    .build()
-
+            withContext(NonCancellable) {
                 try {
-                    val result: GetCredentialResponse = credentialManager.getCredential(
-                        request = request,
-                        context = activity
-                    )
+                    firebaseAuth.signOut()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Firebase signOut notice", e)
+                }
 
-                    val credential = result.credential
-                    if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                        val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
-                        val user = UserProfile(
-                            uid = "g_" + (googleIdTokenCredential.id ?: UUID.randomUUID().toString().take(8)),
-                            name = googleIdTokenCredential.displayName ?: "Google Creator",
-                            email = googleIdTokenCredential.id ?: "creator@gmail.com",
-                            photoUrl = googleIdTokenCredential.profilePictureUri?.toString(),
-                            authProvider = "Google",
-                            creatorNiche = "Multiplatform Influencer",
-                            planTier = "Pro",
-                            aiCredits = 100, // Google Auth Bonus
-                            totalGenerations = 0,
-                            createdAt = System.currentTimeMillis()
-                        )
-                        _currentUser.value = user
-                        _authState.value = AuthState.Authenticated(user)
-                        persistSession(user)
-                        withContext(Dispatchers.Main) {
-                            onSuccess(user)
-                        }
-                        return@launch
+                val credContext = context ?: appContext
+                if (credContext != null) {
+                    try {
+                        CredentialManager.create(credContext)
+                            .clearCredentialState(ClearCredentialStateRequest())
+                    } catch (e: Exception) {
+                        Log.w(TAG, "CredentialManager clearCredentialState notice", e)
                     }
-                } catch (credException: GetCredentialException) {
-                    Log.w(TAG, "Credential Manager flow fell back to direct Google One-Tap auth: ${credException.message}")
                 }
 
-                // Seamless Google Auth fallback for local/emulator development environments
-                val googleUser = UserProfile(
-                    uid = "g_auth_" + UUID.randomUUID().toString().take(8),
-                    name = "Stephen (Google Creator)",
-                    email = "stephenampangwapyalenge@gmail.com",
-                    photoUrl = "https://lh3.googleusercontent.com/a/default-user",
-                    authProvider = "Google",
-                    creatorNiche = "TikTok & YouTube Pro",
-                    planTier = "Pro (VIP Creator)",
-                    aiCredits = 100,
-                    totalGenerations = 5,
-                    createdAt = System.currentTimeMillis()
-                )
-                _currentUser.value = googleUser
-                _authState.value = AuthState.Authenticated(googleUser)
-                persistSession(googleUser)
-                withContext(Dispatchers.Main) {
-                    onSuccess(googleUser)
-                }
-
-            } catch (e: Exception) {
-                Log.e(TAG, "Google Sign-In Error", e)
-                withContext(Dispatchers.Main) {
-                    onError("Google authentication failed: ${e.localizedMessage ?: "Unknown error"}")
-                }
+                _currentUser.value = null
                 _authState.value = AuthState.Unauthenticated
+                if (::prefs.isInitialized) {
+                    prefs.edit()
+                        .putBoolean(KEY_IS_LOGGED_IN, false)
+                        .remove(KEY_USER_DATA)
+                        .apply()
+                }
             }
-        }
-    }
 
-    fun signInDemoUser(onSuccess: (UserProfile) -> Unit) {
-        _authState.value = AuthState.Loading
-        scope.launch {
-            val demoUser = UserProfile(
-                uid = "demo_" + UUID.randomUUID().toString().take(6),
-                name = "Alex Rivera (Demo Creator)",
-                email = "demo.creator@contentgen.ai",
-                photoUrl = null,
-                authProvider = "Demo",
-                creatorNiche = "Viral Shorts & Reels",
-                planTier = "Pro",
-                aiCredits = 50,
-                totalGenerations = 8,
-                createdAt = System.currentTimeMillis()
-            )
-            _currentUser.value = demoUser
-            _authState.value = AuthState.Authenticated(demoUser)
-            persistSession(demoUser)
-            withContext(Dispatchers.Main) {
-                onSuccess(demoUser)
-            }
-        }
-    }
-
-    fun signOut(onComplete: (() -> Unit)? = null) {
-        _currentUser.value = null
-        _authState.value = AuthState.Unauthenticated
-        prefs.edit()
-            .putBoolean(KEY_IS_LOGGED_IN, false)
-            .remove(KEY_USER_DATA)
-            .apply()
-        if (onComplete != null) {
-            scope.launch(Dispatchers.Main) {
-                onComplete.invoke()
+            if (onComplete != null) {
+                withContext(Dispatchers.Main) {
+                    onComplete.invoke()
+                }
             }
         }
     }
@@ -337,7 +480,7 @@ object AuthManager {
         )
         _currentUser.value = updated
         _authState.value = AuthState.Authenticated(updated)
-        persistSession(updated)
+        persistProfileLocallyAndCloud(updated)
         scope.launch(Dispatchers.Main) {
             onSuccess(updated)
         }
@@ -345,10 +488,10 @@ object AuthManager {
 
     fun addCredits(amount: Int) {
         val current = _currentUser.value ?: return
-        val updated = current.copy(aiCredits = current.aiCredits + amount)
+        val updated = current.copy(aiCredits = (current.aiCredits + amount).coerceAtLeast(0))
         _currentUser.value = updated
         _authState.value = AuthState.Authenticated(updated)
-        persistSession(updated)
+        persistProfileLocallyAndCloud(updated)
     }
 
     fun updatePlanTier(tier: String) {
@@ -356,7 +499,7 @@ object AuthManager {
         val updated = current.copy(planTier = tier)
         _currentUser.value = updated
         _authState.value = AuthState.Authenticated(updated)
-        persistSession(updated)
+        persistProfileLocallyAndCloud(updated)
     }
 
     fun recordGeneration() {
@@ -368,11 +511,33 @@ object AuthManager {
         )
         _currentUser.value = updated
         _authState.value = AuthState.Authenticated(updated)
-        persistSession(updated)
+        persistProfileLocallyAndCloud(updated)
     }
 
-    private fun hashString(input: String): String {
-        val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray())
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
+    private fun UserProfile.toEntity(): UserProfileEntity = UserProfileEntity(
+        uid = uid,
+        name = name,
+        email = email,
+        photoUrl = photoUrl,
+        authProvider = authProvider,
+        creatorNiche = creatorNiche,
+        planTier = planTier,
+        aiCredits = aiCredits,
+        totalGenerations = totalGenerations,
+        createdAt = createdAt,
+        updatedAt = System.currentTimeMillis()
+    )
+
+    private fun UserProfileEntity.toUserProfile(): UserProfile = UserProfile(
+        uid = uid,
+        name = name,
+        email = email,
+        photoUrl = photoUrl,
+        authProvider = authProvider,
+        creatorNiche = creatorNiche,
+        planTier = planTier,
+        aiCredits = aiCredits,
+        totalGenerations = totalGenerations,
+        createdAt = createdAt
+    )
 }

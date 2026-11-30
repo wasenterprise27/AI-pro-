@@ -75,7 +75,8 @@ object FirebaseManager {
      * Backup a saved content draft to Firebase Firestore
      */
     fun syncContentToCloud(content: SavedContentEntity, userUid: String? = AuthManager.currentUser.value?.uid) {
-        val uid = userUid ?: AuthManager.currentUser.value?.uid ?: "guest"
+        val uid = userUid ?: auth.currentUser?.uid ?: AuthManager.currentUser.value?.uid
+        if (uid.isNullOrBlank() || auth.currentUser?.uid != uid) return
         scope.launch {
             try {
                 _syncStatus.value = FirebaseSyncStatus.SYNCING
@@ -116,7 +117,8 @@ object FirebaseManager {
      * Backup a scheduled post to Firebase Firestore
      */
     fun syncScheduledPostToCloud(post: ScheduledPostEntity, userUid: String? = AuthManager.currentUser.value?.uid) {
-        val uid = userUid ?: AuthManager.currentUser.value?.uid ?: "guest"
+        val uid = userUid ?: auth.currentUser?.uid ?: AuthManager.currentUser.value?.uid
+        if (uid.isNullOrBlank() || auth.currentUser?.uid != uid) return
         scope.launch {
             try {
                 _syncStatus.value = FirebaseSyncStatus.SYNCING
@@ -149,19 +151,49 @@ object FirebaseManager {
     }
 
     /**
+     * Fetch user profile from Firestore for returning authenticated users.
+     */
+    suspend fun fetchUserProfile(uid: String): UserProfile? {
+        if (uid.isBlank() || auth.currentUser?.uid != uid) return null
+        return try {
+            val snapshot = firestore.collection("users").document(uid).get().await()
+            if (!snapshot.exists()) return null
+            UserProfile(
+                uid = uid,
+                name = snapshot.getString("name")?.takeIf { it.isNotBlank() } ?: return null,
+                email = snapshot.getString("email").orEmpty(),
+                photoUrl = snapshot.getString("photoUrl")?.takeIf { it.isNotBlank() },
+                authProvider = snapshot.getString("authProvider") ?: "Google",
+                creatorNiche = snapshot.getString("creatorNiche") ?: "Viral Content Creator",
+                planTier = snapshot.getString("planTier") ?: "Pro",
+                aiCredits = (snapshot.getLong("aiCredits") ?: 100L).toInt(),
+                totalGenerations = (snapshot.getLong("totalGenerations") ?: 0L).toInt(),
+                createdAt = snapshot.getLong("createdAt") ?: System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to fetch cloud profile for $uid", e)
+            null
+        }
+    }
+
+    /**
      * Backup user profile to Firestore
      */
     fun syncUserProfile(profile: UserProfile) {
+        if (profile.uid.isBlank() || auth.currentUser?.uid != profile.uid) return
         scope.launch {
             try {
-                val profileData = hashMapOf(
+                val profileData = hashMapOf<String, Any?>(
                     "uid" to profile.uid,
                     "name" to profile.name,
                     "email" to profile.email,
+                    "photoUrl" to profile.photoUrl,
+                    "authProvider" to profile.authProvider,
                     "planTier" to profile.planTier,
                     "aiCredits" to profile.aiCredits,
                     "creatorNiche" to profile.creatorNiche,
                     "totalGenerations" to profile.totalGenerations,
+                    "createdAt" to profile.createdAt,
                     "lastSeenAt" to System.currentTimeMillis()
                 )
 

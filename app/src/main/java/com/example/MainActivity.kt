@@ -4,25 +4,23 @@ import android.app.Activity
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.compose.animation.*
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.firebase.auth.FirebaseAuth
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -33,28 +31,27 @@ import androidx.compose.ui.unit.sp
 import com.example.data.admob.AdMobManager
 import com.example.data.auth.AuthManager
 import com.example.data.firebase.FirebaseManager
+import com.example.monetization.UmeViewModel
 import com.example.ui.screens.*
+import com.example.ui.screens.ume.UmeHubScreen
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
-
 import java.io.File
 
-data class NavItem(
+data class BottomNavTab(
     val title: String,
+    val destination: Int,
     val icon: ImageVector,
     val selectedIcon: ImageVector,
     val tag: String
 )
 
 class MainActivity : ComponentActivity() {
-    private val contentViewModel: ContentViewModel by viewModels()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         // Pre-create WebView HTTP Cache directories to avoid Chromium opendir ENOENT error on first run
-        // and sanitize stale/unsigned variations seed files to prevent variations_seed_loader.cc errors
         try {
             val baseCache = File(cacheDir, "WebView/Default/HTTP Cache/Code Cache")
             File(baseCache, "js").mkdirs()
@@ -86,23 +83,21 @@ class MainActivity : ComponentActivity() {
             }
         } catch (_: Exception) {}
 
-        // Global uncaught exception safety wrapper to prevent unexpected background thread crashes
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             android.util.Log.e("MainActivity", "Uncaught exception on thread ${thread.name}: ${throwable.message}", throwable)
             defaultHandler?.uncaughtException(thread, throwable)
         }
 
-        // Initialize Authentication, Firebase, and Google Play Billing SDKs
+        // Initialize Authentication, Firebase, Cloudflare Edge, and Google Play Billing SDKs
         AuthManager.init(this)
         FirebaseManager.initialize(this)
+        com.example.data.remote.CloudflareEdgeClient.init(this)
         com.example.data.billing.PlayBillingManager.initialize(this)
 
         // Defer AdMob SDK initialization to after the initial frame renders
-        // This prevents Chromium/Mesa graphics driver contention during window surface creation
         window.decorView.post {
             AdMobManager.initialize(this@MainActivity) {
-                // Preload interstitial, rewarded, and app open ads after UI rendering has settled
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                     com.example.data.admob.AdMobInterstitialHelper.preload(this@MainActivity)
                     AdMobManager.loadRewardedAd(this@MainActivity)
@@ -112,21 +107,29 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MyApplicationTheme {
+            MyApplicationTheme(darkTheme = false, dynamicColor = false) {
                 val currentUser by AuthManager.currentUser.collectAsState()
+                val firebaseUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
+                val authenticatedUser = currentUser?.takeIf {
+                    firebaseUser != null && it.uid == firebaseUser.uid
+                }
+
+                LaunchedEffect(Unit) {
+                    AuthManager.attemptSilentGoogleSignIn(this@MainActivity)
+                }
 
                 AnimatedContent(
-                    targetState = currentUser != null,
+                    targetState = authenticatedUser,
                     label = "auth_transition"
-                ) { isAuthenticated ->
-                    if (isAuthenticated) {
-                        ContentGenApp(viewModel = contentViewModel)
+                ) { user ->
+                    if (user != null) {
+                        key(user.uid) {
+                            val contentViewModel: ContentViewModel = viewModel(key = user.uid)
+                            val umeViewModel: UmeViewModel = viewModel(key = user.uid)
+                            ContentGenApp(viewModel = contentViewModel, umeViewModel = umeViewModel)
+                        }
                     } else {
-                        AuthScreen(
-                            onAuthenticated = {
-                                // Transition handled reactively by currentUser state
-                            }
-                        )
+                        AuthScreen(onAuthenticated = {})
                     }
                 }
             }
@@ -136,223 +139,155 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContentGenApp(viewModel: ContentViewModel) {
+fun ContentGenApp(viewModel: ContentViewModel, umeViewModel: UmeViewModel) {
     val context = LocalContext.current
     val currentUser by AuthManager.currentUser.collectAsState()
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var showUserMenu by remember { mutableStateOf(false) }
+
+    // Route codes preserve all existing screens:
+    // 0 = Home, 1 = Social Copy, 2 = Video Studio, 3 = Image Studio, 4 = Social Manager,
+    // 5 = Analytics, 6 = Business/Google Tools, 7 = Affiliate/Monetization,
+    // 8 = Viral Auditor / AI Copilot, 9 = Profile / Settings, 10 = Premium (UME), 11 = History
+    var selectedRoute by remember { mutableIntStateOf(0) }
+    var videoStudioInitialTab by remember { mutableIntStateOf(0) }
+    var businessInitialTab by remember { mutableIntStateOf(0) }
+    var umeInitialTab by remember { mutableIntStateOf(0) }
     var showCreditsDialog by remember { mutableStateOf(false) }
 
-    val navItems = remember {
+    // System back returns cleanly to Home from any secondary screen or bottom tab
+    BackHandler(enabled = selectedRoute != 0) {
+        selectedRoute = 0
+    }
+
+    val bottomTabs = remember {
         listOf(
-            NavItem("Dashboard", Icons.Outlined.Home, Icons.Filled.Home, "nav_dashboard"),
-            NavItem("AI Generator", Icons.Outlined.EditNote, Icons.Filled.EditNote, "nav_generator"),
-            NavItem("Video Studio", Icons.Outlined.Videocam, Icons.Filled.Videocam, "nav_video"),
-            NavItem("Image Studio", Icons.Outlined.Palette, Icons.Filled.Palette, "nav_image"),
-            NavItem("Social Manager", Icons.Outlined.CalendarToday, Icons.Filled.CalendarToday, "nav_social"),
-            NavItem("Analytics", Icons.Outlined.BarChart, Icons.Filled.BarChart, "nav_analytics"),
-            NavItem("Workspaces", Icons.Outlined.BusinessCenter, Icons.Filled.BusinessCenter, "nav_business"),
-            NavItem("Affiliate Suite", Icons.Outlined.ShoppingBag, Icons.Filled.ShoppingBag, "nav_monetization"),
-            NavItem("AI Copilot", Icons.Outlined.SmartToy, Icons.Filled.SmartToy, "nav_copilot"),
-            NavItem("Settings", Icons.Outlined.Settings, Icons.Filled.Settings, "nav_settings")
+            BottomNavTab("Home", 0, Icons.Outlined.Home, Icons.Filled.Home, "nav_home"),
+            BottomNavTab("History", 11, Icons.Outlined.History, Icons.Filled.History, "nav_history"),
+            BottomNavTab("Premium", 10, Icons.Outlined.WorkspacePremium, Icons.Filled.WorkspacePremium, "nav_premium"),
+            BottomNavTab("Profile", 9, Icons.Outlined.Person, Icons.Filled.Person, "nav_profile")
         )
     }
 
+    val routeTitle = when (selectedRoute) {
+        1 -> "Social Copy & Hooks"
+        2 -> if (videoStudioInitialTab == 1) "Teleprompter & Scripts" else "AI Video Generator"
+        3 -> "AI Image Prompts"
+        4 -> "Content Calendar"
+        6 -> if (businessInitialTab == 2) "Google Tools & Cloud" else "Team Workspaces"
+        7 -> "Amazon Affiliate Suite"
+        8 -> "Viral Content Auditor"
+        9 -> "Profile & Settings"
+        10 -> "Premium & Monetization"
+        11 -> "Content History"
+        else -> "AI Pro oo1"
+    }
+
+    val isSecondaryToolRoute = selectedRoute in 1..4 || selectedRoute in 6..8
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(IndigoPrimary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.AutoAwesome,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "Infinity Content AI",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = navItems[selectedTab].title,
-                                fontSize = 11.sp,
-                                color = IndigoPrimaryLight
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    // AI Credits Badge
-                    currentUser?.let { user ->
-                        Surface(
-                            color = AmberWarning.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .clickable {
-                                    showCreditsDialog = true
-                                }
-                                .testTag("top_app_bar_credits_badge")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            if (selectedRoute != 0) {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = routeTitle,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RoyalBlueDeep
+                        )
+                    },
+                    navigationIcon = {
+                        if (isSecondaryToolRoute) {
+                            IconButton(
+                                onClick = { selectedRoute = 0 },
+                                modifier = Modifier.testTag("top_bar_back_btn")
                             ) {
-                                Icon(Icons.Default.Bolt, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(13.dp))
-                                Text(
-                                    text = "${user.aiCredits}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = AmberWarning
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back to Home",
+                                    tint = RoyalBlueDeep
                                 )
                             }
                         }
-                    }
-
-                    Spacer(modifier = Modifier.width(4.dp))
-
-                    IconButton(
-                        onClick = { selectedTab = 8 }, // AI Copilot
-                        modifier = Modifier.testTag("top_app_bar_copilot_btn")
-                    ) {
-                        Icon(Icons.Default.SmartToy, contentDescription = "AI Copilot", tint = CyanAccentLight)
-                    }
-
-                    // User Profile Avatar / Dropdown Button
-                    Box {
-                        IconButton(
-                            onClick = { showUserMenu = !showUserMenu },
-                            modifier = Modifier.testTag("top_app_bar_user_profile_btn")
-                        ) {
+                    },
+                    actions = {
+                        currentUser?.let { user ->
                             Surface(
-                                color = if (currentUser?.authProvider == "Google") Color(0xFF4285F4) else IndigoPrimary,
-                                shape = CircleShape,
-                                modifier = Modifier.size(30.dp)
+                                color = GoldAccent.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(50),
+                                onClick = { showCreditsDialog = true },
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    .testTag("top_app_bar_credits_badge")
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.Bolt, contentDescription = null, tint = GoldAccentDeep, modifier = Modifier.size(15.dp))
                                     Text(
-                                        text = (currentUser?.name?.take(1) ?: "U").uppercase(),
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
+                                        text = "${user.aiCredits}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = RoyalBlueDeep
                                     )
                                 }
                             }
                         }
-
-                        DropdownMenu(
-                            expanded = showUserMenu,
-                            onDismissRequest = { showUserMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(currentUser?.name ?: "User", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        Text(currentUser?.email ?: "", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text("Via ${currentUser?.authProvider ?: "Email"} • ${currentUser?.planTier ?: "Pro"}", fontSize = 10.sp, color = EmeraldSuccess)
-                                    }
-                                },
-                                onClick = {
-                                    showUserMenu = false
-                                    selectedTab = 0 // Go to Dashboard
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Default.AccountCircle, contentDescription = null, tint = IndigoPrimaryLight)
-                                }
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("User Dashboard", fontSize = 13.sp) },
-                                onClick = {
-                                    showUserMenu = false
-                                    selectedTab = 0
-                                },
-                                leadingIcon = { Icon(Icons.Default.Dashboard, contentDescription = null) }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Account Settings", fontSize = 13.sp) },
-                                onClick = {
-                                    showUserMenu = false
-                                    selectedTab = 9
-                                },
-                                leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) }
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Log Out", color = RoseError, fontSize = 13.sp, fontWeight = FontWeight.Bold) },
-                                onClick = {
-                                    showUserMenu = false
-                                    AuthManager.signOut {
-                                        Toast.makeText(context, "Logged out successfully", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                leadingIcon = { Icon(Icons.Default.Logout, contentDescription = null, tint = RoseError) }
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.White
+                    )
                 )
-            )
+            }
         },
         bottomBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp,
+            NavigationBar(
+                containerColor = Color.White,
+                tonalElevation = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .shadow(12.dp, spotColor = RoyalBlueDeep.copy(alpha = 0.14f))
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp, horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    itemsIndexed(navItems) { index, item ->
-                        val isSelected = selectedTab == index
-                        Surface(
-                            color = if (isSelected) IndigoPrimary else MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .clickable { selectedTab = index }
-                                .testTag(item.tag)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isSelected) item.selectedIcon else item.icon,
-                                    contentDescription = item.title,
-                                    tint = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = item.title,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                bottomTabs.forEach { tab ->
+                    val isSelected = when (tab.destination) {
+                        0 -> selectedRoute == 0 || isSecondaryToolRoute
+                        else -> selectedRoute == tab.destination
                     }
+                    NavigationBarItem(
+                        selected = isSelected,
+                        onClick = {
+                            if (tab.destination == 10) {
+                                umeInitialTab = 0
+                            }
+                            selectedRoute = tab.destination
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = if (isSelected) tab.selectedIcon else tab.icon,
+                                contentDescription = tab.title
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = tab.title,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = VibrantPurple,
+                            selectedTextColor = VibrantPurple,
+                            indicatorColor = VibrantPurple.copy(alpha = 0.14f),
+                            unselectedIconColor = TextSecondaryLight,
+                            unselectedTextColor = TextSecondaryLight
+                        ),
+                        modifier = Modifier.testTag(tab.tag)
+                    )
                 }
             }
         }
@@ -362,17 +297,46 @@ fun ContentGenApp(viewModel: ContentViewModel) {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (selectedTab) {
-                0 -> DashboardScreen(viewModel = viewModel, onNavigateToSection = { selectedTab = it })
+            when (selectedRoute) {
+                0 -> DashboardScreen(
+                    viewModel = viewModel,
+                    onNavigateToSection = { target ->
+                        if (target == 2) videoStudioInitialTab = 0
+                        if (target == 6) businessInitialTab = 0
+                        selectedRoute = target
+                    },
+                    onOpenPremium = {
+                        umeInitialTab = 2 // Plans & IAP
+                        selectedRoute = 10
+                    },
+                    onOpenSettings = {
+                        selectedRoute = 9
+                    },
+                    onOpenGoogleTools = {
+                        businessInitialTab = 2 // Cloud & Google Tools
+                        selectedRoute = 6
+                    },
+                    onOpenViralAuditor = {
+                        selectedRoute = 8
+                    },
+                    onOpenTeleprompter = {
+                        videoStudioInitialTab = 1 // Script Studio + Teleprompter + TTS
+                        selectedRoute = 2
+                    }
+                )
                 1 -> ContentGeneratorScreen(viewModel = viewModel)
-                2 -> VideoStudioScreen(viewModel = viewModel)
+                2 -> VideoStudioScreen(viewModel = viewModel, initialStudioTab = videoStudioInitialTab)
                 3 -> ImageStudioScreen(viewModel = viewModel)
                 4 -> SocialManagerScreen(viewModel = viewModel)
-                5 -> AnalyticsScreen(viewModel = viewModel)
-                6 -> BusinessToolsScreen(viewModel = viewModel)
+                6 -> BusinessToolsScreen(viewModel = viewModel, initialTab = businessInitialTab)
                 7 -> MonetizationScreen(viewModel = viewModel)
                 8 -> AiAssistantScreen(viewModel = viewModel)
                 9 -> AdminSettingsScreen(viewModel = viewModel)
+                10 -> UmeHubScreen(umeViewModel = umeViewModel, initialTabIndex = umeInitialTab)
+                11 -> HistoryScreen(
+                    viewModel = viewModel,
+                    onStartCreating = { selectedRoute = 1 }
+                )
             }
         }
     }
@@ -382,11 +346,12 @@ fun ContentGenApp(viewModel: ContentViewModel) {
         val activity = context as? Activity
         AlertDialog(
             onDismissRequest = { showCreditsDialog = false },
+            containerColor = Color.White,
             icon = {
-                Icon(Icons.Default.Bolt, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(32.dp))
+                Icon(Icons.Default.Bolt, contentDescription = null, tint = GoldAccentDeep, modifier = Modifier.size(32.dp))
             },
             title = {
-                Text("AI Generation Credits", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("AI Generation Credits", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = RoyalBlueDeep)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -394,16 +359,16 @@ fun ContentGenApp(viewModel: ContentViewModel) {
                         text = "Current Balance: ${user.aiCredits} Credits",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = AmberWarning
+                        color = GoldAccentDeep
                     )
                     Text(
                         text = "Credits are used for generating viral captions, video scripts, marketing copy, and AI image prompts.",
                         fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = TextSecondaryLight
                     )
                     Surface(
-                        color = IndigoPrimary.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(8.dp),
+                        color = VibrantPurple.copy(alpha = 0.1f),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -411,11 +376,11 @@ fun ContentGenApp(viewModel: ContentViewModel) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.AdsClick, contentDescription = null, tint = IndigoPrimaryLight, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.AdsClick, contentDescription = null, tint = VibrantPurple, modifier = Modifier.size(20.dp))
                             Text(
-                                text = "Powered by Google Mobile Ads SDK. Watch a sponsored video ad anytime to earn +5 free credits!",
+                                text = "Watch a rewarded ad anytime to earn +5 free credits!",
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = RoyalBlueDeep
                             )
                         }
                     }
@@ -431,7 +396,7 @@ fun ContentGenApp(viewModel: ContentViewModel) {
                                 onRewardGranted = { amount, _ ->
                                     val granted = if (amount > 0) amount else 5
                                     AuthManager.addCredits(granted)
-                                    Toast.makeText(context, "🎉 You earned +$granted Free AI Credits!", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "You earned +$granted Free AI Credits!", Toast.LENGTH_LONG).show()
                                 },
                                 onAdClosed = {
                                     Toast.makeText(context, "Rewarded ad closed", Toast.LENGTH_SHORT).show()
@@ -454,10 +419,11 @@ fun ContentGenApp(viewModel: ContentViewModel) {
                 TextButton(
                     onClick = {
                         showCreditsDialog = false
-                        selectedTab = 7 // Navigate to Affiliate / Monetization Suite
+                        umeInitialTab = 2
+                        selectedRoute = 10
                     }
                 ) {
-                    Text("Upgrade Plan")
+                    Text("Upgrade Plan", color = VibrantPurple, fontWeight = FontWeight.Bold)
                 }
             }
         )

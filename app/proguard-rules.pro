@@ -1,21 +1,34 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Release ProGuard / R8 Keep Rules for AI pro 001 (com.aistudio.contentgenai.vyrkzp)
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Kotlin & Serialization / Moshi Models
+-keepclassmembers class * {
+    @com.squareup.moshi.Json *;
+}
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keep class com.example.data.models.** { *; }
+-keep class com.example.data.remote.** { *; }
+-keep class com.example.monetization.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Room Entities & DAOs
+-keep class com.example.data.local.** { *; }
+
+# Google Play Billing Library
+-keep class com.android.billingclient.api.** { *; }
+
+# Google AdMob / Mobile Ads
+-keep class com.google.android.gms.ads.** { *; }
+
+# Credential Manager & Google Sign-In
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+
+# Android Auto / Car App Library
+-keep class com.example.MyCarAppService { *; }
+-keep class com.example.MyCarAppSession { *; }
+-keep class com.example.MyCarAppScreen { *; }
+-keepclassmembers class com.example.BuildConfig {
+    public static final *;
+}

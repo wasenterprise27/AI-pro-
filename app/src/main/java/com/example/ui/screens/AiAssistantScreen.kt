@@ -27,6 +27,8 @@ fun AiAssistantScreen(viewModel: ContentViewModel) {
     val chatMessages by viewModel.assistantChat.collectAsState()
     var userPromptText by remember { mutableStateOf("") }
 
+    var auditDraftInput by remember { mutableStateOf("") }
+
     val promptSuggestions = listOf(
         "Give me 5 viral video hooks for AI tech niche",
         "What are the top SEO keywords for fitness creators?",
@@ -42,18 +44,26 @@ fun AiAssistantScreen(viewModel: ContentViewModel) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(Icons.Default.SmartToy, contentDescription = null, tint = AmberWarning, modifier = Modifier.size(28.dp))
+            Surface(
+                color = VibrantPurple.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.size(42.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.AutoGraph, contentDescription = null, tint = VibrantPurple, modifier = Modifier.size(24.dp))
+                }
+            }
             Column {
                 Text(
-                    text = "🧠 AI Copilot & Advisor",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = "Viral Content Auditor & Copilot",
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Marketing strategy, SEO keywords, trend discovery, and competitor auditing.",
+                    text = "Score engagement potential, audit hooks, and optimize hashtags.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -62,19 +72,80 @@ fun AiAssistantScreen(viewModel: ContentViewModel) {
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Quick Suggestions Bar
+        // Quick Suggestions & Viral Content Auditor Feed
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, VibrantPurple.copy(alpha = 0.2f)),
+                    modifier = Modifier.fillMaxWidth().testTag("viral_auditor_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.Speed, contentDescription = null, tint = VibrantPurple, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Viral Content Auditor",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = RoyalBlueDeep
+                            )
+                        }
+                        OutlinedTextField(
+                            value = auditDraftInput,
+                            onValueChange = { auditDraftInput = it },
+                            placeholder = { Text("Paste a caption, script hook, or post idea to audit...", fontSize = 12.sp) },
+                            modifier = Modifier.fillMaxWidth().testTag("viral_auditor_input"),
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        Button(
+                            onClick = {
+                                if (auditDraftInput.isNotBlank()) {
+                                    viewModel.sendAssistantMessage(
+                                        "Audit this content draft for viral engagement score (0-100), hook strength, shareability, improvements, and better hashtags:\n\n\"$auditDraftInput\""
+                                    )
+                                    auditDraftInput = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GoldAccent,
+                                contentColor = GoldButtonText
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("run_viral_audit_btn")
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Audit Viral Score & Hooks", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+
             item {
                 Text("Quick Prompts", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(modifier = Modifier.height(4.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     promptSuggestions.forEach { suggestion ->
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(8.dp),
+                            onClick = { viewModel.sendAssistantMessage(suggestion) },
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E7FF)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 2.dp)
@@ -82,9 +153,10 @@ fun AiAssistantScreen(viewModel: ContentViewModel) {
                             Text(
                                 text = "💡 $suggestion",
                                 fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
                                     .testTag("suggestion_${suggestion.take(10)}")
                             )
                         }

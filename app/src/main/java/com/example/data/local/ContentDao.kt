@@ -53,4 +53,17 @@ interface ContentDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAnalytics(data: AnalyticsEntity)
+
+    // User Profile Queries
+    @Query("SELECT * FROM user_profiles WHERE uid = :uid LIMIT 1")
+    suspend fun getUserProfile(uid: String): UserProfileEntity?
+
+    @Query("SELECT * FROM user_profiles WHERE uid = :uid LIMIT 1")
+    fun observeUserProfile(uid: String): Flow<UserProfileEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUserProfile(profile: UserProfileEntity)
+
+    @Query("DELETE FROM user_profiles")
+    suspend fun clearUserProfiles()
 }

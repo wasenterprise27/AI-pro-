@@ -26,9 +26,6 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
     val activeBrandKit: StateFlow<BrandKitEntity?> = dao.getActiveBrandKit()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val analyticsList: StateFlow<List<AnalyticsEntity>> = dao.getAllAnalytics()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
     private val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
 
@@ -70,6 +67,29 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
     private val _lastCcSyncStatus = MutableStateFlow<String?>(null)
     val lastCcSyncStatus: StateFlow<String?> = _lastCcSyncStatus.asStateFlow()
 
+    // Cloud Run Gemini Async Webhook Integration State
+    private val _asyncTasks = MutableStateFlow<List<GeminiAsyncTask>>(emptyList())
+    val asyncTasks: StateFlow<List<GeminiAsyncTask>> = _asyncTasks.asStateFlow()
+
+    private val _backendHealthStatus = MutableStateFlow<BackendHealthStatus?>(null)
+    val backendHealthStatus: StateFlow<BackendHealthStatus?> = _backendHealthStatus.asStateFlow()
+
+    private val _asyncTaskStatusMessage = MutableStateFlow<String?>(null)
+    val asyncTaskStatusMessage: StateFlow<String?> = _asyncTaskStatusMessage.asStateFlow()
+
+    private val _isSubmittingAsyncTask = MutableStateFlow(false)
+    val isSubmittingAsyncTask: StateFlow<Boolean> = _isSubmittingAsyncTask.asStateFlow()
+
+    // Cloudflare Edge & CDN State
+    private val _cloudflareTrace = MutableStateFlow<CloudflareEdgeTrace?>(null)
+    val cloudflareTrace: StateFlow<CloudflareEdgeTrace?> = _cloudflareTrace.asStateFlow()
+
+    private val _cloudflareStatusMessage = MutableStateFlow<String?>(null)
+    val cloudflareStatusMessage: StateFlow<String?> = _cloudflareStatusMessage.asStateFlow()
+
+    private val _isCheckingCloudflare = MutableStateFlow(false)
+    val isCheckingCloudflare: StateFlow<Boolean> = _isCheckingCloudflare.asStateFlow()
+
     private val _assistantChat = MutableStateFlow<List<Pair<String, String>>>(
         listOf(
             "model" to "👋 Hello! I am your ContentGen AI Copilot. Ask me for viral content ideas, SEO keywords, TikTok trends, or campaign strategies!"
@@ -105,17 +125,6 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
                         ctaTemplate = "Tap the link in bio to supercharge your reach today! 🚀"
                     )
                 )
-            }
-        }
-
-        // Pre-populate mock analytics if empty
-        viewModelScope.launch {
-            dao.getAllAnalytics().firstOrNull()?.let { list ->
-                if (list.isEmpty()) {
-                    dao.insertAnalytics(AnalyticsEntity(platform = "TikTok", totalViews = 124500, totalLikes = 18900, totalShares = 3200, totalFollowers = 4800, engagementRatePercent = 8.8f, estimatedRevenueUsd = 420.50, bestPostingTime = "7:00 PM"))
-                    dao.insertAnalytics(AnalyticsEntity(platform = "YouTube Shorts", totalViews = 98200, totalLikes = 14100, totalShares = 2100, totalFollowers = 3100, engagementRatePercent = 9.4f, estimatedRevenueUsd = 680.00, bestPostingTime = "5:30 PM"))
-                    dao.insertAnalytics(AnalyticsEntity(platform = "Instagram Reels", totalViews = 76400, totalLikes = 11200, totalShares = 1800, totalFollowers = 2900, engagementRatePercent = 7.6f, estimatedRevenueUsd = 310.20, bestPostingTime = "8:00 PM"))
-                }
             }
         }
     }
@@ -496,6 +505,154 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             dao.clearAllSavedContent()
             dao.clearAllScheduledPosts()
+            dao.clearUserProfiles()
+        }
+    }
+
+    fun checkBackendWebhookHealth() {
+        viewModelScope.launch {
+            _isSubmittingAsyncTask.value = true
+            when (val result = GeminiWebhookClient.checkHealth()) {
+                is WebhookClientResult.Success -> {
+                    _backendHealthStatus.value = result.data
+                    _asyncTaskStatusMessage.value =
+                        "Cloud Run healthy (${result.data.persistenceMode} • mode: ${result.data.webhookVerificationMode})"
+                }
+                is WebhookClientResult.Unconfigured -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+                is WebhookClientResult.AuthRequired -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+                is WebhookClientResult.Error -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+            }
+            _isSubmittingAsyncTask.value = false
+        }
+    }
+
+    fun refreshAsyncWebhookTasks() {
+        viewModelScope.launch {
+            _isSubmittingAsyncTask.value = true
+            when (val result = GeminiWebhookClient.listTasks()) {
+                is WebhookClientResult.Success -> {
+                    _asyncTasks.value = result.data
+                    _asyncTaskStatusMessage.value = "Loaded ${result.data.size} async Gemini webhook task(s)."
+                }
+                is WebhookClientResult.Unconfigured -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+                is WebhookClientResult.AuthRequired -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+                is WebhookClientResult.Error -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+            }
+            _isSubmittingAsyncTask.value = false
+        }
+    }
+
+    fun submitAsyncBatchTask(prompt: String, model: String = "gemini-2.5-flash") {
+        if (prompt.isBlank()) {
+            _asyncTaskStatusMessage.value = "Enter a prompt before queuing an async Gemini Batch job."
+            return
+        }
+        viewModelScope.launch {
+            _isSubmittingAsyncTask.value = true
+            when (val result = GeminiWebhookClient.submitBatchTask(prompt = prompt, model = model)) {
+                is WebhookClientResult.Success -> {
+                    val updated = listOf(result.data) + _asyncTasks.value.filterNot { it.taskId == result.data.taskId }
+                    _asyncTasks.value = updated
+                    _asyncTaskStatusMessage.value =
+                        "Queued async Batch job ${result.data.taskId} (${result.data.status}). Webhook updates arrive automatically."
+                }
+                is WebhookClientResult.Unconfigured -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+                is WebhookClientResult.AuthRequired -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+                is WebhookClientResult.Error -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+            }
+            _isSubmittingAsyncTask.value = false
+        }
+    }
+
+    fun submitAsyncVideoTask(prompt: String, aspectRatio: String = "9:16") {
+        if (prompt.isBlank()) {
+            _asyncTaskStatusMessage.value = "Enter a video prompt before queuing an async Veo job."
+            return
+        }
+        viewModelScope.launch {
+            _isSubmittingAsyncTask.value = true
+            when (val result = GeminiWebhookClient.submitVideoTask(prompt = prompt, aspectRatio = aspectRatio)) {
+                is WebhookClientResult.Success -> {
+                    val updated = listOf(result.data) + _asyncTasks.value.filterNot { it.taskId == result.data.taskId }
+                    _asyncTasks.value = updated
+                    _asyncTaskStatusMessage.value =
+                        "Queued async Veo job ${result.data.taskId} (${result.data.status})."
+                }
+                is WebhookClientResult.Unconfigured -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+                is WebhookClientResult.AuthRequired -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+                is WebhookClientResult.Error -> {
+                    _asyncTaskStatusMessage.value = result.message
+                }
+            }
+            _isSubmittingAsyncTask.value = false
+        }
+    }
+
+    fun runCloudflareEdgeDiagnostic() {
+        viewModelScope.launch {
+            _isCheckingCloudflare.value = true
+            when (val result = CloudflareEdgeClient.runEdgeDiagnostic(getApplication())) {
+                is CloudflareClientResult.Success -> {
+                    _cloudflareTrace.value = result.data
+                    _cloudflareStatusMessage.value = result.message
+                }
+                is CloudflareClientResult.Unconfigured -> {
+                    _cloudflareStatusMessage.value = result.message
+                }
+                is CloudflareClientResult.Error -> {
+                    _cloudflareStatusMessage.value = result.message
+                }
+            }
+            _isCheckingCloudflare.value = false
+        }
+    }
+
+    fun saveCloudflareWorkerUrl(rawUrl: String): Boolean {
+        val saved = CloudflareEdgeClient.saveWorkerUrl(getApplication(), rawUrl)
+        if (saved) {
+            _cloudflareStatusMessage.value = if (rawUrl.isBlank()) {
+                "Cleared custom Cloudflare Worker URL."
+            } else {
+                "Cloudflare Worker gateway saved. Running edge trace..."
+            }
+            runCloudflareEdgeDiagnostic()
+        } else {
+            _cloudflareStatusMessage.value = "Enter a valid https:// Cloudflare Worker URL."
+        }
+        return saved
+    }
+
+    fun purgeCloudflareEdgeCache() {
+        viewModelScope.launch {
+            _isCheckingCloudflare.value = true
+            when (val result = CloudflareEdgeClient.purgeEdgeCache()) {
+                is CloudflareClientResult.Success -> _cloudflareStatusMessage.value = result.message
+                is CloudflareClientResult.Unconfigured -> _cloudflareStatusMessage.value = result.message
+                is CloudflareClientResult.Error -> _cloudflareStatusMessage.value = result.message
+            }
+            _isCheckingCloudflare.value = false
         }
     }
 }

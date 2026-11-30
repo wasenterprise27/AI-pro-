@@ -1,0 +1,313 @@
+import { z } from 'zod';
+
+export type PlanTier = 'FREE' | 'PRO' | 'BUSINESS';
+export type BillingCycle = 'NONE' | 'MONTHLY' | 'ANNUAL' | 'LIFETIME';
+export type SubscriptionStatus = 'ACTIVE' | 'EXPIRED' | 'CANCELLED' | 'PENDING';
+export type ReportPeriodType = 'DAILY' | 'WEEKLY' | 'MONTHLY';
+
+export interface UmeAuthContext {
+  uid: string;
+  email?: string;
+  emailVerified?: boolean;
+  isCustomAdminClaim?: boolean;
+}
+
+export interface UserWallet {
+  userId: string;
+  availableCredits: number;
+  rewardCredits: number;
+  purchasedCredits: number;
+  lifetimeEarnedCredits: number;
+  lifetimeSpentCredits: number;
+  updatedAtMs: number;
+}
+
+export interface WalletTransaction {
+  txId: string;
+  userId: string;
+  type: 'REWARD_CREDIT' | 'PURCHASE_CREDIT' | 'USAGE_DEBIT' | 'ADMIN_ADJUSTMENT' | 'PLAN_BONUS';
+  amountDelta: number;
+  creditBucket: 'REWARD' | 'PURCHASED' | 'MIXED';
+  balanceAfter: number;
+  source: string;
+  referenceId: string;
+  createdAtMs: number;
+}
+
+export interface UserSubscription {
+  userId: string;
+  planTier: PlanTier;
+  billingCycle: BillingCycle;
+  status: SubscriptionStatus;
+  productId: string;
+  autoRenewing: boolean;
+  currentPeriodEndMs: number;
+  lastVerifiedAtMs: number;
+  purchaseTokenHash: string;
+}
+
+export interface RewardTransaction {
+  rewardId: string;
+  userId: string;
+  nonce: string;
+  ssvTransactionId: string;
+  adUnitId: string;
+  rewardAmount: number;
+  status: 'PENDING' | 'VERIFIED' | 'REJECTED';
+  verificationMethod: 'ADMOB_SSV_ECDSA' | 'SIGNED_NONCE_COMPLETION' | 'PENDING';
+  createdAtMs: number;
+  verifiedAtMs: number;
+}
+
+export interface PurchaseTransaction {
+  txId: string;
+  userId: string;
+  productId: string;
+  productType: 'INAPP' | 'SUBS';
+  billingCycle: BillingCycle;
+  orderId: string;
+  purchaseTokenHash: string;
+  amountUsd: number;
+  currencyCode: string;
+  creditsGranted: number;
+  planGranted: PlanTier | 'NONE';
+  verificationStatus: 'VERIFIED_PLAY_API' | 'PENDING_PLAY_API_CREDENTIALS';
+  verifiedAtMs: number;
+  createdAtMs: number;
+}
+
+export interface AdvertisingEvent {
+  eventId: string;
+  userId: string;
+  adFormat: 'BANNER' | 'INTERSTITIAL' | 'REWARDED' | 'NATIVE' | 'APP_OPEN';
+  adUnitId: string;
+  eventType: 'IMPRESSION' | 'REWARD_COMPLETED' | 'LOAD_ERROR' | 'CLICK';
+  estimatedRevenueUsd: number;
+  errorCode: number;
+  errorMessage: string;
+  createdAtMs: number;
+}
+
+export interface AffiliateCampaign {
+  campaignId: string;
+  userId: string;
+  title: string;
+  productUrl: string;
+  affiliateTag: string;
+  trackedUrl: string;
+  clicks: number;
+  verifiedConversions: number;
+  verifiedCommissionUsd: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface AffiliateEvent {
+  eventId: string;
+  campaignId: string;
+  userId: string;
+  eventType: 'CLICK' | 'VERIFIED_COMMISSION';
+  verifiedCommissionUsd: number;
+  providerRef: string;
+  createdAtMs: number;
+}
+
+export interface SubscriptionProductConfig {
+  proMonthlyProductId: string;
+  proAnnualProductId: string;
+  businessMonthlyProductId: string;
+  businessAnnualProductId: string;
+}
+
+export interface IapProductConfig {
+  credits100ProductId: string;
+  proLifetimeProductId: string;
+  businessPassProductId: string;
+}
+
+export interface MonetizationConfig {
+  configId: string;
+  monetizationEnabled: boolean;
+  adTestModeEnabled: boolean;
+  admobAppId: string;
+  bannerAdUnitId: string;
+  interstitialAdUnitId: string;
+  rewardedAdUnitId: string;
+  nativeAdUnitId: string;
+  interstitialCooldownSeconds: number;
+  interstitialEveryNGenerations: number;
+  adsReducedForPro: boolean;
+  adsRemovedForBusiness: boolean;
+  rewardedAdCreditAmount: number;
+  dailyRewardedAdCap: number;
+  freeDailyAiLimit: number;
+  proDailyAiLimit: number;
+  businessDailyAiLimit: number;
+  subscriptionProducts: SubscriptionProductConfig;
+  iapProducts: IapProductConfig;
+  amazonAffiliateTag: string;
+  updatedAtMs: number;
+  updatedByUid: string;
+}
+
+export interface RevenueReport {
+  reportId: string;
+  periodType: ReportPeriodType;
+  periodKey: string;
+  estimatedAdMobRevenueUsd: number;
+  verifiedSubscriptionRevenueUsd: number;
+  verifiedIapRevenueUsd: number;
+  verifiedAffiliateCommissionUsd: number;
+  adImpressions: number;
+  rewardedCompletions: number;
+  subscriptionPurchases: number;
+  inAppPurchases: number;
+  aiCreditsConsumed: number;
+  updatedAtMs: number;
+}
+
+export interface DailyUsageRecord {
+  userId: string;
+  dateKey: string;
+  generationsUsed: number;
+  lastFeatureType: string;
+  updatedAtMs: number;
+}
+
+export interface AdminUserRecord {
+  userId: string;
+  email: string;
+  role: string;
+  grantedAtMs: number;
+}
+
+export const DefaultMonetizationConfig: MonetizationConfig = {
+  configId: 'global',
+  monetizationEnabled: true,
+  adTestModeEnabled: true,
+  // Real existing AdMob App ID configured in AndroidManifest.xml / strings.xml
+  admobAppId: 'ca-app-pub-2572430667748626~1973658266',
+  // Leave live ad unit IDs empty until configured by admin in Play/AdMob Console
+  bannerAdUnitId: '',
+  interstitialAdUnitId: '',
+  rewardedAdUnitId: '',
+  nativeAdUnitId: '',
+  interstitialCooldownSeconds: 120,
+  interstitialEveryNGenerations: 2,
+  adsReducedForPro: true,
+  adsRemovedForBusiness: true,
+  rewardedAdCreditAmount: 5,
+  dailyRewardedAdCap: 10,
+  freeDailyAiLimit: 10,
+  proDailyAiLimit: 250,
+  businessDailyAiLimit: 2000,
+  // Do NOT invent Play Store subscription SKUs; admin sets exact Play Console IDs
+  subscriptionProducts: {
+    proMonthlyProductId: '',
+    proAnnualProductId: '',
+    businessMonthlyProductId: '',
+    businessAnnualProductId: '',
+  },
+  // Existing INAPP IDs already registered in PlayBillingManager
+  iapProducts: {
+    credits100ProductId: 'credits_100_pack',
+    proLifetimeProductId: 'pro_lifetime_access',
+    businessPassProductId: 'business_creator_pass',
+  },
+  amazonAffiliateTag: '',
+  updatedAtMs: 0,
+  updatedByUid: 'system',
+};
+
+// --- Zod Validation Schemas ---
+
+export const IssueRewardNonceSchema = z.object({
+  adUnitId: z.string().min(3).max(120),
+});
+
+export const VerifyRewardedAdSchema = z.object({
+  nonce: z.string().min(12).max(128),
+  adUnitId: z.string().min(3).max(120),
+  adPlaybackCompleted: z.boolean(),
+  ssvTransactionId: z.string().max(128).optional(),
+  estimatedRevenueUsd: z.number().min(0).max(5).optional().default(0),
+});
+
+export const VerifyPlayPurchaseSchema = z.object({
+  productId: z.string().min(2).max(128),
+  productType: z.enum(['INAPP', 'SUBS']),
+  billingCycle: z.enum(['NONE', 'MONTHLY', 'ANNUAL', 'LIFETIME']).optional().default('NONE'),
+  purchaseToken: z.string().min(8).max(512),
+  orderId: z.string().max(128).optional().default(''),
+  packageName: z.string().min(3).max(128),
+  reportedAmountUsd: z.number().min(0).max(5000).optional().default(0),
+  currencyCode: z.string().min(3).max(8).optional().default('USD'),
+});
+
+export const RecordAdEventSchema = z.object({
+  adFormat: z.enum(['BANNER', 'INTERSTITIAL', 'REWARDED', 'NATIVE', 'APP_OPEN']),
+  adUnitId: z.string().min(3).max(120),
+  eventType: z.enum(['IMPRESSION', 'REWARD_COMPLETED', 'LOAD_ERROR', 'CLICK']),
+  estimatedRevenueUsd: z.number().min(0).max(5).optional().default(0),
+  errorCode: z.number().int().optional().default(0),
+  errorMessage: z.string().max(300).optional().default(''),
+});
+
+export const CheckAndConsumeUsageSchema = z.object({
+  featureType: z.string().min(2).max(64),
+  creditCost: z.number().int().min(1).max(20).optional().default(1),
+});
+
+export const CreateAffiliateCampaignSchema = z.object({
+  title: z.string().min(2).max(120),
+  productUrl: z.string().url().max(600),
+  affiliateTag: z.string().max(64).optional().default(''),
+});
+
+export const TrackAffiliateClickSchema = z.object({
+  campaignId: z.string().min(4).max(128),
+});
+
+export const AdminRecordAffiliateCommissionSchema = z.object({
+  campaignId: z.string().min(4).max(128),
+  verifiedCommissionUsd: z.number().positive().max(100000),
+  providerRef: z.string().min(3).max(128),
+});
+
+export const UpdateMonetizationConfigSchema = z.object({
+  monetizationEnabled: z.boolean(),
+  adTestModeEnabled: z.boolean(),
+  admobAppId: z.string().min(10).max(120),
+  bannerAdUnitId: z.string().max(120),
+  interstitialAdUnitId: z.string().max(120),
+  rewardedAdUnitId: z.string().max(120),
+  nativeAdUnitId: z.string().max(120),
+  interstitialCooldownSeconds: z.number().int().min(15).max(3600),
+  interstitialEveryNGenerations: z.number().int().min(1).max(50),
+  adsReducedForPro: z.boolean(),
+  adsRemovedForBusiness: z.boolean(),
+  rewardedAdCreditAmount: z.number().int().min(1).max(100),
+  dailyRewardedAdCap: z.number().int().min(1).max(100),
+  freeDailyAiLimit: z.number().int().min(1).max(1000),
+  proDailyAiLimit: z.number().int().min(10).max(50000),
+  businessDailyAiLimit: z.number().int().min(50).max(200000),
+  subscriptionProducts: z.object({
+    proMonthlyProductId: z.string().max(120),
+    proAnnualProductId: z.string().max(120),
+    businessMonthlyProductId: z.string().max(120),
+    businessAnnualProductId: z.string().max(120),
+  }),
+  iapProducts: z.object({
+    credits100ProductId: z.string().max(120),
+    proLifetimeProductId: z.string().max(120),
+    businessPassProductId: z.string().max(120),
+  }),
+  amazonAffiliateTag: z.string().max(64),
+});
+
+export const AdminAdjustUserSchema = z.object({
+  targetUserId: z.string().min(3).max(128),
+  creditDelta: z.number().int().min(-10000).max(100000).optional().default(0),
+  planTier: z.enum(['FREE', 'PRO', 'BUSINESS']).optional(),
+  reason: z.string().min(3).max(200),
+});

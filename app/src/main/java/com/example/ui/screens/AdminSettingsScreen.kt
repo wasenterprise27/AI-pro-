@@ -2,12 +2,15 @@ package com.example.ui.screens
 
 import android.widget.Toast
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -16,18 +19,25 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import android.app.Activity
 import com.example.data.admob.AdMobManager
 import com.example.data.auth.AuthManager
 import com.example.data.billing.BillingPurchaseEvent
 import com.example.data.billing.PlayBillingManager
 import com.example.data.firebase.FirebaseManager
+import com.example.data.remote.CloudflareEdgeClient
+import com.example.data.remote.GeminiWebhookClient
 import com.example.ui.components.BrandKitSection
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
@@ -92,6 +102,17 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
     var admobConnected by remember { mutableStateOf(true) }
     val isTestMode by AdMobManager.isTestMode.collectAsState()
     val firebaseSyncStatus by FirebaseManager.syncStatus.collectAsState()
+    val asyncTasks by viewModel.asyncTasks.collectAsState()
+    val backendHealthStatus by viewModel.backendHealthStatus.collectAsState()
+    val asyncTaskStatusMessage by viewModel.asyncTaskStatusMessage.collectAsState()
+    val isSubmittingAsyncTask by viewModel.isSubmittingAsyncTask.collectAsState()
+    val isWebhookBackendConfigured = remember { GeminiWebhookClient.isConfigured() }
+
+    val cloudflareTrace by viewModel.cloudflareTrace.collectAsState()
+    val cloudflareStatusMessage by viewModel.cloudflareStatusMessage.collectAsState()
+    val isCheckingCloudflare by viewModel.isCheckingCloudflare.collectAsState()
+    var showCloudflareWorkerDialog by remember { mutableStateOf(false) }
+    var cloudflareWorkerUrlInput by remember { mutableStateOf(CloudflareEdgeClient.getConfiguredWorkerUrl()) }
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var editNameInput by remember { mutableStateOf(currentUser?.name ?: "") }
@@ -147,9 +168,9 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("👤 Creator Account", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("👤 Google Creator Account", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Surface(
-                            color = if (currentUser?.authProvider == "Google") Color(0xFF4285F4).copy(alpha = 0.15f) else EmeraldSuccess.copy(alpha = 0.15f),
+                            color = Color(0xFF4285F4).copy(alpha = 0.14f),
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Row(
@@ -158,16 +179,16 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    if (currentUser?.authProvider == "Google") Icons.Default.Verified else Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = if (currentUser?.authProvider == "Google") Color(0xFF4285F4) else EmeraldSuccess,
+                                    Icons.Default.Verified,
+                                    contentDescription = "Google Verified",
+                                    tint = Color(0xFF4285F4),
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = if (currentUser?.authProvider == "Google") "Google Verified" else "Email Account",
+                                    text = "Google Verified",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (currentUser?.authProvider == "Google") Color(0xFF4285F4) else EmeraldSuccess
+                                    color = Color(0xFF4285F4)
                                 )
                             }
                         }
@@ -180,17 +201,69 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    Text(currentUser?.name ?: "Content Creator", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Text(currentUser?.email ?: "user@contentgen.ai", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("UID: ${currentUser?.uid ?: "usr_demo"}", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+                                // Google Profile Picture with Fallback Initial Avatar
+                                val photoUrl = currentUser?.photoUrl
+                                val userInitial = currentUser?.name?.firstOrNull()?.uppercaseChar()?.toString() ?: "G"
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(CircleShape)
+                                        .background(VibrantPurple.copy(alpha = 0.14f))
+                                        .border(BorderStroke(2.dp, GoldAccent), CircleShape)
+                                        .testTag("profile_avatar_box"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = userInitial,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = VibrantPurple
+                                    )
+                                    if (!photoUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(photoUrl)
+                                                .crossfade(true)
+                                                .build(),
+                                            contentDescription = "Google Profile Picture",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                                .testTag("profile_google_photo")
+                                        )
+                                    }
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = currentUser?.name ?: "Google Creator",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("profile_google_name")
+                                    )
+                                    Text(
+                                        text = currentUser?.email ?: "",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("profile_google_email")
+                                    )
+                                    Text(
+                                        text = "Google ID: ${currentUser?.uid?.take(14) ?: "verified"}",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    )
                                 }
 
                                 OutlinedButton(
@@ -201,7 +274,7 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                                     },
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(34.dp).testTag("edit_profile_btn")
+                                    modifier = Modifier.heightIn(min = 40.dp).testTag("edit_profile_btn")
                                 ) {
                                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(13.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -216,25 +289,25 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Focus Niche: ${currentUser?.creatorNiche ?: "Viral Content"}", fontSize = 11.sp, color = IndigoPrimaryLight, fontWeight = FontWeight.Medium)
-                                Text("${currentUser?.aiCredits ?: 25} AI Credits", fontSize = 11.sp, color = AmberWarning, fontWeight = FontWeight.Bold)
+                                Text("${currentUser?.aiCredits ?: 100} AI Credits", fontSize = 11.sp, color = AmberWarning, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
-                    // Log Out Action
+                    // Log Out Action (returns user to Welcome Screen)
                     Button(
                         onClick = {
-                            AuthManager.signOut {
-                                Toast.makeText(context, "Logged out successfully. Please sign in to continue.", Toast.LENGTH_LONG).show()
+                            AuthManager.signOut(context) {
+                                Toast.makeText(context, "Signed out. Please continue with Google to sign back in.", Toast.LENGTH_LONG).show()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = RoseError.copy(alpha = 0.15f), contentColor = RoseError),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().height(42.dp).testTag("settings_logout_btn")
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_logout_btn")
                     ) {
                         Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(16.dp), tint = RoseError)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Log Out & Switch Account", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = RoseError)
+                        Text("Sign Out of Google Account", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = RoseError)
                     }
                 }
             }
@@ -619,6 +692,315 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                         }
                     }
 
+                    // Cloud Run Gemini Webhook Integration Status
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("gemini_webhook_status_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Webhook,
+                                        contentDescription = "Gemini Webhook Integration",
+                                        tint = CyanAccentLight,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text("Gemini Cloud Run Webhooks", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text(
+                                            "Batch API • Interactions API • Veo Video LRO",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = if (isWebhookBackendConfigured) EmeraldSuccess.copy(alpha = 0.15f) else AmberWarning.copy(alpha = 0.15f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isWebhookBackendConfigured) "Configured" else "Setup Needed",
+                                        color = if (isWebhookBackendConfigured) EmeraldSuccess else AmberWarning,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    val displayBackendUrl = GeminiWebhookClient.getConfiguredBaseUrl()
+                                        .ifBlank { "Set BACKEND_BASE_URL after Cloud Run deploy" }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Endpoint:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            text = displayBackendUrl,
+                                            fontSize = 10.sp,
+                                            color = if (isWebhookBackendConfigured) CyanAccentLight else AmberWarning,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    backendHealthStatus?.let { health ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("Health:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(
+                                                "${health.status.uppercase()} (${health.webhookVerificationMode})",
+                                                fontSize = 10.sp,
+                                                color = EmeraldSuccess,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    asyncTaskStatusMessage?.let { statusMsg ->
+                                        Text(
+                                            text = statusMsg,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (asyncTasks.isNotEmpty()) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                        asyncTasks.take(3).forEach { task ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${task.taskType}: ${task.promptSummary.take(28)}",
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = task.status,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = when (task.status) {
+                                                        "SUCCEEDED" -> EmeraldSuccess
+                                                        "FAILED", "EXPIRED" -> RoseError
+                                                        else -> AmberWarning
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.checkBackendWebhookHealth() },
+                                    enabled = !isSubmittingAsyncTask,
+                                    modifier = Modifier.weight(1f).testTag("check_webhook_health_btn"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Default.HealthAndSafety, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Check Health", fontSize = 11.sp)
+                                }
+
+                                OutlinedButton(
+                                    onClick = { viewModel.refreshAsyncWebhookTasks() },
+                                    enabled = !isSubmittingAsyncTask,
+                                    modifier = Modifier.weight(1f).testTag("refresh_webhook_tasks_btn"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Sync Jobs", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    // Cloudflare Edge, CDN & WAF Security Card
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("cloudflare_edge_card")
+                    ) {
+                        val activeWorkerUrl = cloudflareTrace?.workerUrl?.takeIf { it.isNotBlank() }
+                            ?: CloudflareEdgeClient.getConfiguredWorkerUrl()
+                        val cfOrange = Color(0xFFF38020)
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Security,
+                                        contentDescription = "Cloudflare Edge Security",
+                                        tint = cfOrange,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text("Cloudflare Edge & CDN", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text(
+                                            "Edge Gateway • DDoS / WAF • Trace & Purge",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                val isEdgeActive = cloudflareTrace?.edgeReachable == true || activeWorkerUrl.isNotEmpty()
+                                Surface(
+                                    color = if (isEdgeActive) EmeraldSuccess.copy(alpha = 0.15f) else cfOrange.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            cloudflareTrace?.workerReachable == true -> "Worker Active"
+                                            cloudflareTrace?.edgeReachable == true -> "Edge Verified"
+                                            activeWorkerUrl.isNotEmpty() -> "Worker Set"
+                                            else -> "Ready"
+                                        },
+                                        color = if (isEdgeActive) EmeraldSuccess else cfOrange,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Worker Gateway:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            text = activeWorkerUrl.ifBlank { "Optional (tap Configure)" },
+                                            fontSize = 10.sp,
+                                            color = if (activeWorkerUrl.isNotBlank()) cfOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    cloudflareTrace?.let { trace ->
+                                        if (trace.edgeReachable) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text("Nearest POP / Latency:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(
+                                                    text = "${trace.colo.ifBlank { "CF" }} (${trace.country.ifBlank { "--" }}) • ${trace.latencyMs}ms",
+                                                    fontSize = 10.sp,
+                                                    color = EmeraldSuccess,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text("Protocol / TLS:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(
+                                                    text = "${trace.httpProtocol.ifBlank { "https" }} • ${trace.tlsVersion.ifBlank { "TLSv1.3" }}",
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                    cloudflareStatusMessage?.let { msg ->
+                                        Text(
+                                            text = msg,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.runCloudflareEdgeDiagnostic() },
+                                    enabled = !isCheckingCloudflare,
+                                    modifier = Modifier.weight(1f).testTag("test_cloudflare_edge_btn"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (isCheckingCloudflare) "Testing..." else "Edge Trace", fontSize = 11.sp)
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        cloudflareWorkerUrlInput = CloudflareEdgeClient.getConfiguredWorkerUrl()
+                                        showCloudflareWorkerDialog = true
+                                    },
+                                    enabled = !isCheckingCloudflare,
+                                    modifier = Modifier.weight(1f).testTag("configure_cloudflare_worker_btn"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Worker URL", fontSize = 11.sp)
+                                }
+
+                                OutlinedButton(
+                                    onClick = { viewModel.purgeCloudflareEdgeCache() },
+                                    enabled = !isCheckingCloudflare,
+                                    modifier = Modifier.weight(1f).testTag("purge_cloudflare_cache_btn"),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Purge CDN", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+
                     // Google Workspace Sync Status & Actions
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -972,7 +1354,7 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = "v1.3.0 (Build 6)",
+                                text = "v${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE})",
                                 color = EmeraldSuccess,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -985,11 +1367,11 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Version Name", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("1.3.0", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(com.example.BuildConfig.VERSION_NAME, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Version Code", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("6", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${com.example.BuildConfig.VERSION_CODE}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Target SDK", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1017,7 +1399,7 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                     ) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("🌟 View Production Release Highlights (v1.3.0)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("🌟 View Production Release Highlights (v${com.example.BuildConfig.VERSION_NAME})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1213,7 +1595,7 @@ You hold the absolute right to purge all data at any time via Settings > Delete 
                                     FirebaseManager.deleteCloudUserData(uid) {}
                                 }
                                 viewModel.clearAllData()
-                                AuthManager.signOut()
+                                AuthManager.signOut(context)
                                 Toast.makeText(context, "Account & data wiped successfully", Toast.LENGTH_LONG).show()
                             } else {
                                 Toast.makeText(context, "Please enter your account email first", Toast.LENGTH_SHORT).show()
@@ -1298,7 +1680,7 @@ You hold the absolute right to purge all data at any time via Settings > Delete 
             title = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("🌟 What's New in Production", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    Text("Release v1.3.0 • Build 6", fontSize = 11.sp, color = EmeraldSuccess, fontWeight = FontWeight.Bold)
+                    Text("Release v${com.example.BuildConfig.VERSION_NAME} • Build ${com.example.BuildConfig.VERSION_CODE}", fontSize = 11.sp, color = EmeraldSuccess, fontWeight = FontWeight.Bold)
                 }
             },
             text = {
@@ -1359,6 +1741,51 @@ You hold the absolute right to purge all data at any time via Settings > Delete 
                     colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
                 ) {
                     Text("Got It!")
+                }
+            }
+        )
+    }
+
+    if (showCloudflareWorkerDialog) {
+        AlertDialog(
+            onDismissRequest = { showCloudflareWorkerDialog = false },
+            icon = { Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFFF38020)) },
+            title = { Text("Cloudflare Worker Gateway", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter your public Cloudflare Worker HTTPS URL to route Gemini webhook and API requests through Cloudflare's edge network.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = cloudflareWorkerUrlInput,
+                        onValueChange = { cloudflareWorkerUrlInput = it },
+                        label = { Text("Worker HTTPS URL") },
+                        placeholder = { Text("https://ai-pro-001-edge.your-subdomain.workers.dev") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("cloudflare_worker_url_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (viewModel.saveCloudflareWorkerUrl(cloudflareWorkerUrlInput)) {
+                            showCloudflareWorkerDialog = false
+                            Toast.makeText(context, "Cloudflare Worker URL updated", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Please enter a valid https:// URL", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF38020))
+                ) {
+                    Text("Save & Test", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloudflareWorkerDialog = false }) {
+                    Text("Cancel")
                 }
             }
         )
