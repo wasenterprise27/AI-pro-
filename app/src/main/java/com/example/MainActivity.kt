@@ -89,9 +89,9 @@ class MainActivity : ComponentActivity() {
             defaultHandler?.uncaughtException(thread, throwable)
         }
 
-        // Initialize Authentication, Firebase, Cloudflare Edge, and Google Play Billing SDKs
-        AuthManager.init(this)
+        // Initialize Firebase, Authentication, Cloudflare Edge, and Google Play Billing SDKs
         FirebaseManager.initialize(this)
+        AuthManager.init(this)
         com.example.data.remote.CloudflareEdgeClient.init(this)
         com.example.data.billing.PlayBillingManager.initialize(this)
 
@@ -109,9 +109,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             MyApplicationTheme(darkTheme = false, dynamicColor = false) {
                 val currentUser by AuthManager.currentUser.collectAsState()
-                val firebaseUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
+                var firebaseUid by remember {
+                    mutableStateOf(runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull())
+                }
+                DisposableEffect(Unit) {
+                    val auth = runCatching { FirebaseAuth.getInstance() }.getOrNull()
+                    if (auth == null) {
+                        onDispose { }
+                    } else {
+                        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                            firebaseUid = firebaseAuth.currentUser?.uid
+                        }
+                        auth.addAuthStateListener(listener)
+                        onDispose { auth.removeAuthStateListener(listener) }
+                    }
+                }
                 val authenticatedUser = currentUser?.takeIf {
-                    firebaseUser != null && it.uid == firebaseUser.uid
+                    firebaseUid != null && it.uid == firebaseUid
                 }
 
                 LaunchedEffect(Unit) {

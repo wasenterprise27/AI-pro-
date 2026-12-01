@@ -69,6 +69,9 @@ object AuthManager {
     private var authListenerAttached = false
     @Volatile
     private var explicitlySignedOut = false
+    @Volatile
+    private var interactiveSignInInProgress = false
+    private var silentSignInJob: kotlinx.coroutines.Job? = null
 
     private val _currentUser = MutableStateFlow<UserProfile?>(null)
     val currentUser: StateFlow<UserProfile?> = _currentUser.asStateFlow()
@@ -188,7 +191,7 @@ object AuthManager {
      * Never runs immediately after an explicit sign-out and never throws UI errors if unavailable.
      */
     suspend fun attemptSilentGoogleSignIn(context: Context) {
-        if (explicitlySignedOut) return
+        if (explicitlySignedOut || interactiveSignInInProgress) return
         val existingFbUser = try {
             firebaseAuth.currentUser
         } catch (_: Exception) {
@@ -199,6 +202,8 @@ object AuthManager {
         val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull().orEmpty()
         if (clientId.isBlank()) return
 
+        val currentJob = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
+        silentSignInJob = currentJob
         try {
             val googleIdOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(true)
@@ -211,7 +216,11 @@ object AuthManager {
                 .build()
 
             val credentialManager = CredentialManager.create(context)
-            val result = credentialManager.getCredential(request = request, context = context)
+            val result = withContext(Dispatchers.Main) {
+                credentialManager.getCredential(request = request, context = context)
+            }
+            if (interactiveSignInInProgress || explicitlySignedOut) return
+
             val credential = result.credential
             if (credential is CustomCredential &&
                 credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -231,12 +240,18 @@ object AuthManager {
                     _authState.value = AuthState.Authenticated(profile)
                 }
             }
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            // Cancelled intentionally because interactive sign-in started.
         } catch (_: NoCredentialException) {
             // Normal state when no pre-authorized account is cached.
         } catch (_: GetCredentialCancellationException) {
             // User dismissed silent prompt.
         } catch (e: Exception) {
             Log.d(TAG, "Silent Google sign-in skipped: ${e.message}")
+        } finally {
+            if (silentSignInJob === currentJob) {
+                silentSignInJob = null
+            }
         }
     }
 
@@ -250,6 +265,9 @@ object AuthManager {
         onError: (String) -> Unit
     ) {
         explicitlySignedOut = false
+        interactiveSignInInProgress = true
+        silentSignInJob?.cancel()
+        silentSignInJob = null
         _authState.value = AuthState.Loading
 
         scope.launch {
@@ -270,10 +288,12 @@ object AuthManager {
                     .build()
 
                 val credentialManager = CredentialManager.create(activity)
-                val result: GetCredentialResponse = credentialManager.getCredential(
-                    request = request,
-                    context = activity
-                )
+                val result: GetCredentialResponse = withContext(Dispatchers.Main) {
+                    credentialManager.getCredential(
+                        request = request,
+                        context = activity
+                    )
+                }
 
                 val credential = result.credential
                 if (credential !is CustomCredential ||
@@ -313,10 +333,25 @@ object AuthManager {
                     onSuccess(profile)
                 }
             } catch (e: GetCredentialCancellationException) {
-                Log.w(TAG, "User cancelled Google Sign-In", e)
+                val rawDetail = listOfNotNull(
+                    e.errorMessage?.toString()?.trim()?.takeIf { it.isNotBlank() },
+                    e.message?.trim()?.takeIf { it.isNotBlank() }
+                ).distinct().joinToString(" | ")
+                Log.w(TAG, "Google Sign-In flow cancelled or dismissed: type=${e.type}, detail=$rawDetail", e)
+                val isConfigMismatch = rawDetail.contains("28444") ||
+                    rawDetail.contains("16:") ||
+                    rawDetail.contains("reauth", ignoreCase = true) ||
+                    rawDetail.contains("developer", ignoreCase = true) ||
+                    rawDetail.contains("sha", ignoreCase = true) ||
+                    rawDetail.contains("matching credential", ignoreCase = true)
+                val userMsg = if (isConfigMismatch) {
+                    "Google Sign-In failed ($rawDetail). Verify your Google account on this device and ensure your Play App Signing & release SHA-1/SHA-256 certificates are registered in Firebase."
+                } else {
+                    "Sign-in cancelled. Tap Continue with Google when ready, or confirm your release/Play App Signing SHA-1 is registered in Firebase."
+                }
                 _authState.value = AuthState.Unauthenticated
                 withContext(Dispatchers.Main) {
-                    onError("Sign-in cancelled. Tap Continue with Google when you are ready.")
+                    onError(userMsg)
                 }
             } catch (e: NoCredentialException) {
                 Log.w(TAG, "No Google accounts found on device", e)
@@ -324,7 +359,7 @@ object AuthManager {
                 _authState.value = AuthState.Error(msg)
                 withContext(Dispatchers.Main) { onError(msg) }
             } catch (e: GetCredentialException) {
-                Log.e(TAG, "Credential Manager error during Google Sign-In", e)
+                Log.e(TAG, "Credential Manager error during Google Sign-In: type=${e.type}, msg=${e.errorMessage}", e)
                 val msg = "Google Sign-In failed: ${e.errorMessage ?: e.localizedMessage ?: "Please try again."}"
                 _authState.value = AuthState.Error(msg)
                 withContext(Dispatchers.Main) { onError(msg) }
@@ -333,6 +368,8 @@ object AuthManager {
                 val msg = "Unable to verify Google account: ${e.localizedMessage ?: "Please check your connection and try again."}"
                 _authState.value = AuthState.Error(msg)
                 withContext(Dispatchers.Main) { onError(msg) }
+            } finally {
+                interactiveSignInInProgress = false
             }
         }
     }
