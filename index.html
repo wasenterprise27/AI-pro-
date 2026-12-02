@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI pro 001 (Infinity Content AI) — Official Android App</title>
+  <meta name="description" content="AI pro 001 is an Android AI studio for viral social hooks, video scripts, captions, affiliate copy, image &amp; video prompts, and multichannel content calendars.">
+  <meta name="author" content="Stephen Ampang Wapyalenge">
+  <meta name="theme-color" content="#090d16">
+  <link rel="canonical" href="https://wasenterprise27.github.io/">
+
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AI pro 001 — Viral Social Media &amp; Video Script Generator">
+  <meta property="og:description" content="Turn any topic or product URL into scroll-stopping hooks, scene-by-scene video scripts, affiliate campaigns, and AI media prompts.">
+  <meta property="og:image" content="docs/screenshots/screenshot_1_landscape_1024x768.png">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "AI pro 001",
+    "alternateName": "Infinity Content AI",
+    "operatingSystem": "Android",
+    "applicationCategory": "BusinessApplication",
+    "softwareVersion": "11.0",
+    "identifier": "com.aistudio.contentgenai.vyrkzp",
+    "url": "https://play.google.com/store/apps/details?id=com.aistudio.contentgenai.vyrkzp",
+    "author": {
+      "@type": "Person",
+      "name": "Stephen Ampang Wapyalenge",
+      "email": "stephenampangwapyalenge@gmail.com"
+    }
+  }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --bg: #070b14;
+      --card: #11192c;
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --primary: #6366f1;
+      --cyan: #06b6d4;
+      --emerald: #10b981;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    a { color: inherit; text-decoration: none; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(7, 11, 20, 0.9);
+      position: sticky;
+      top: 0;
+      backdrop-filter: blur(12px);
+    }
+    .nav {
+      height: 70px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 1.1rem; }
+    .badge-mark {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: linear-gradient(135deg, var(--primary), var(--cyan));
+      display: grid; place-items: center; font-weight: 800;
+    }
+    .links { display: flex; flex-wrap: wrap; gap: 18px; font-size: 0.9rem; color: var(--text-secondary); }
+    .hero { padding: 72px 0 48px; }
+    .pill {
+      display: inline-block; padding: 6px 14px; border-radius: 999px;
+      background: rgba(99, 102, 241, 0.16); border: 1px solid rgba(99, 102, 241, 0.35);
+      color: #c7d2fe; font-size: 0.82rem; font-weight: 600; margin-bottom: 18px;
+    }
+    h1 { font-size: clamp(2.1rem, 4vw, 3.3rem); font-weight: 800; line-height: 1.12; margin-bottom: 16px; }
+    .lead { font-size: 1.05rem; color: var(--text-secondary); max-width: 680px; margin-bottom: 28px; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 12px 22px; border-radius: 12px; font-weight: 700; font-size: 0.94rem;
+      border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04);
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--primary), #4f46e5);
+      border-color: transparent;
+    }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 16px; margin: 28px 0 56px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 20px;
+    }
+    .card h2 { font-size: 1rem; margin-bottom: 6px; }
+    .card p { font-size: 0.86rem; color: var(--text-muted); }
+    .shots {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px; margin-bottom: 56px;
+    }
+    .shots img {
+      width: 100%; border-radius: 14px; border: 1px solid var(--border); display: block;
+    }
+    footer {
+      border-top: 1px solid var(--border); padding: 28px 0;
+      color: var(--text-muted); font-size: 0.86rem;
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px;
+    }
+    code { font-family: 'JetBrains Mono', monospace; color: #7dd3fc; font-size: 0.85em; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <div class="brand">
+        <div class="badge-mark">AI</div>
+        <span>AI pro 001</span>
+      </div>
+      <nav class="links" aria-label="Primary Navigation">
+        <a href="privacy-policy.html">Privacy Policy</a>
+        <a href="docs/terms-of-service.html">Terms</a>
+        <a href="delete-account.html">Delete Account</a>
+        <a href="app-ads.txt">app-ads.txt</a>
+        <a href=".well-known/assetlinks.json">Asset Links</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <span class="pill">Official Android App • Version 11.0</span>
+      <h1>Create Viral Social Content &amp; Video Scripts in Minutes.</h1>
+      <p class="lead">
+        <strong>AI pro 001 (Infinity Content AI)</strong> helps creators generate retention hooks, scene-by-scene scripts, affiliate copy, and AI image/video prompts for TikTok, YouTube Shorts, Instagram Reels, and Facebook.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://play.google.com/store/apps/details?id=com.aistudio.contentgenai.vyrkzp" target="_blank" rel="noopener">Get on Google Play</a>
+        <a class="btn" href="docs/index.html">Full Feature Showcase</a>
+      </div>
+      <p style="font-size: 0.86rem; color: var(--text-muted);">
+        Package: <code>com.aistudio.contentgenai.vyrkzp</code> • Support: <a href="mailto:stephenampangwapyalenge@gmail.com" style="color:#a5b4fc;">stephenampangwapyalenge@gmail.com</a>
+      </p>
+    </section>
+
+    <section class="grid" aria-label="Core Compliance and Indexing Links">
+      <a class="card" href="privacy-policy.html">
+        <h2>Privacy Policy</h2>
+        <p>Data handling, Firebase Auth, Google Play Billing, and Google API compliance.</p>
+      </a>
+      <a class="card" href="docs/terms-of-service.html">
+        <h2>Terms of Service</h2>
+        <p>Usage guidelines, creator content ownership, and service terms.</p>
+      </a>
+      <a class="card" href="delete-account.html">
+        <h2>Account Deletion</h2>
+        <p>Self-service instructions and portal to request account and data deletion.</p>
+      </a>
+      <a class="card" href="app-ads.txt">
+        <h2>AdMob app-ads.txt</h2>
+        <p>Public authorized seller record for Google AdMob verification.</p>
+      </a>
+    </section>
+
+    <section class="shots" aria-label="App Screenshots">
+      <img src="docs/screenshots/screenshot_5_portrait_800x1280.png" alt="AI pro 001 Creator Dashboard" loading="lazy">
+      <img src="docs/screenshots/screenshot_6_portrait_800x1280.png" alt="AI Social Copywriter" loading="lazy">
+      <img src="docs/screenshots/screenshot_7_portrait_800x1280.png" alt="AI Video Script Studio" loading="lazy">
+      <img src="docs/screenshots/screenshot_8_portrait_800x1280.png" alt="Analytics and Monetization" loading="lazy">
+    </section>
+
+    <footer>
+      <span>© 2026 Stephen Ampang Wapyalenge • AI pro 001 (<code>com.aistudio.contentgenai.vyrkzp</code>)</span>
+      <span><a href="sitemap.xml">sitemap.xml</a> • <a href="robots.txt">robots.txt</a></span>
+    </footer>
+  </main>
+</body>
+</html>

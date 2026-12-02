@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.contentgenai.vyrkzp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "11.0"
+    versionCode = 14
+    versionName = "14.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -96,6 +96,87 @@ tasks.matching { it.name == "bundleRelease" }.configureEach {
   dependsOn(cleanPreviousBundleArtifacts)
 }
 
+tasks.matching { it.name.startsWith("ksp") && it.name.endsWith("Kotlin") }.configureEach {
+  doFirst(Action {
+    val guardTag = "KspAwtEventQueueGuard"
+    val handler = Thread.UncaughtExceptionHandler { thread, throwable ->
+      val isAwt = thread.name.startsWith("AWT-EventQueue-")
+      val isNpe = throwable is NullPointerException
+      val isNullApp = throwable.message?.contains("ApplicationManager.getApplication()") == true ||
+        throwable.stackTrace.any { it.className.startsWith("ksp.com.intellij.openapi.fileEditor.FileDocumentManager") }
+      val isDecompiler = throwable.stackTrace.any {
+        it.className.startsWith("ksp.com.intellij.openapi.fileTypes.BinaryFileTypeDecompilers")
+      }
+      if (isAwt && isNpe && isNullApp && isDecompiler) {
+        return@UncaughtExceptionHandler
+      }
+      System.err.print("Exception in thread \"${thread.name}\" ")
+      throwable.printStackTrace(System.err)
+    }
+
+    synchronized(Runtime.getRuntime()) {
+      val currentDefault = Thread.getDefaultUncaughtExceptionHandler()
+      if (currentDefault == null || currentDefault.javaClass.name.contains(guardTag).not()) {
+        val wrappedDefault = object : Thread.UncaughtExceptionHandler {
+          override fun uncaughtException(t: Thread, e: Throwable) {
+            val isAwt = t.name.startsWith("AWT-EventQueue-")
+            val isNpe = e is NullPointerException
+            val isNullApp = e.message?.contains("ApplicationManager.getApplication()") == true ||
+              e.stackTrace.any { it.className.startsWith("ksp.com.intellij.openapi.fileEditor.FileDocumentManager") }
+            val isDecompiler = e.stackTrace.any {
+              it.className.startsWith("ksp.com.intellij.openapi.fileTypes.BinaryFileTypeDecompilers")
+            }
+            if (isAwt && isNpe && isNullApp && isDecompiler) return
+            if (currentDefault != null) {
+              currentDefault.uncaughtException(t, e)
+            } else {
+              handler.uncaughtException(t, e)
+            }
+          }
+          override fun toString(): String = guardTag
+        }
+        if (currentDefault?.toString() != guardTag) {
+          Thread.setDefaultUncaughtExceptionHandler(wrappedDefault)
+        }
+      }
+    }
+
+    runCatching {
+      javax.swing.SwingUtilities.invokeLater {
+        val edt = Thread.currentThread()
+        val prevEdt = edt.uncaughtExceptionHandler
+        if (prevEdt?.toString() != guardTag) {
+          edt.uncaughtExceptionHandler = object : Thread.UncaughtExceptionHandler {
+            override fun uncaughtException(t: Thread, e: Throwable) {
+              val isAwt = t.name.startsWith("AWT-EventQueue-")
+              val isNpe = e is NullPointerException
+              val isNullApp = e.message?.contains("ApplicationManager.getApplication()") == true ||
+                e.stackTrace.any { it.className.startsWith("ksp.com.intellij.openapi.fileEditor.FileDocumentManager") }
+              val isDecompiler = e.stackTrace.any {
+                it.className.startsWith("ksp.com.intellij.openapi.fileTypes.BinaryFileTypeDecompilers")
+              }
+              if (isAwt && isNpe && isNullApp && isDecompiler) return
+              if (prevEdt != null) {
+                prevEdt.uncaughtException(t, e)
+              } else {
+                handler.uncaughtException(t, e)
+              }
+            }
+            override fun toString(): String = guardTag
+          }
+        }
+      }
+    }
+  })
+
+  doLast(Action {
+    runCatching {
+      if (!javax.swing.SwingUtilities.isEventDispatchThread()) {
+        javax.swing.SwingUtilities.invokeAndWait { }
+      }
+    }
+  })
+}
 
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files

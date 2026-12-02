@@ -75,7 +75,9 @@ object FirebaseManager {
      * Backup a saved content draft to Firebase Firestore
      */
     fun syncContentToCloud(content: SavedContentEntity, userUid: String? = AuthManager.currentUser.value?.uid) {
-        val uid = userUid ?: auth.currentUser?.uid ?: AuthManager.currentUser.value?.uid
+        val current = AuthManager.currentUser.value
+        if (current?.isGuest == true) return
+        val uid = userUid ?: auth.currentUser?.uid ?: current?.uid
         if (uid.isNullOrBlank() || auth.currentUser?.uid != uid) return
         scope.launch {
             try {
@@ -117,7 +119,9 @@ object FirebaseManager {
      * Backup a scheduled post to Firebase Firestore
      */
     fun syncScheduledPostToCloud(post: ScheduledPostEntity, userUid: String? = AuthManager.currentUser.value?.uid) {
-        val uid = userUid ?: auth.currentUser?.uid ?: AuthManager.currentUser.value?.uid
+        val current = AuthManager.currentUser.value
+        if (current?.isGuest == true) return
+        val uid = userUid ?: auth.currentUser?.uid ?: current?.uid
         if (uid.isNullOrBlank() || auth.currentUser?.uid != uid) return
         scope.launch {
             try {
@@ -168,6 +172,8 @@ object FirebaseManager {
                 planTier = snapshot.getString("planTier") ?: "Pro",
                 aiCredits = (snapshot.getLong("aiCredits") ?: 100L).toInt(),
                 totalGenerations = (snapshot.getLong("totalGenerations") ?: 0L).toInt(),
+                isEmailVerified = snapshot.getBoolean("isEmailVerified") ?: false,
+                isGuest = snapshot.getBoolean("isGuest") ?: false,
                 createdAt = snapshot.getLong("createdAt") ?: System.currentTimeMillis()
             )
         } catch (e: Exception) {
@@ -180,6 +186,7 @@ object FirebaseManager {
      * Backup user profile to Firestore
      */
     fun syncUserProfile(profile: UserProfile) {
+        if (profile.isGuest) return
         if (profile.uid.isBlank() || auth.currentUser?.uid != profile.uid) return
         scope.launch {
             try {
@@ -193,6 +200,8 @@ object FirebaseManager {
                     "aiCredits" to profile.aiCredits,
                     "creatorNiche" to profile.creatorNiche,
                     "totalGenerations" to profile.totalGenerations,
+                    "isEmailVerified" to profile.isEmailVerified,
+                    "isGuest" to profile.isGuest,
                     "createdAt" to profile.createdAt,
                     "lastSeenAt" to System.currentTimeMillis()
                 )

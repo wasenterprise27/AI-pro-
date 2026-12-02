@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.admob.AdMobNativeAdCard
 import com.example.data.admob.NativeAdStyle
+import com.example.data.auth.AuthManager
+import com.example.ui.components.AccountUpgradeDialog
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
 
@@ -63,8 +67,12 @@ fun DashboardScreen(
     onOpenViralAuditor: () -> Unit = { onNavigateToSection(8) },
     onOpenTeleprompter: () -> Unit = { onNavigateToSection(2) }
 ) {
+    val context = LocalContext.current
+    val currentUser by AuthManager.currentUser.collectAsState()
     var showAllToolsSheet by remember { mutableStateOf(false) }
     var showExploreFeaturesSheet by remember { mutableStateOf(false) }
+    var showUpgradeDialog by remember { mutableStateOf(false) }
+    var isVerificationBusy by remember { mutableStateOf(false) }
 
     val quickTools = remember(
         onNavigateToSection,
@@ -134,6 +142,165 @@ fun DashboardScreen(
                     onPremiumClick = onOpenPremium,
                     onSettingsClick = onOpenSettings
                 )
+            }
+
+            // 1B. GUEST MODE OR EMAIL VERIFICATION STATUS BANNER
+            currentUser?.let { user ->
+                if (user.isGuest) {
+                    item {
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.2.dp, GoldAccent),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .testTag("dashboard_guest_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .background(VibrantPurple.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Explore,
+                                        contentDescription = null,
+                                        tint = VibrantPurple,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Guest Preview • ${user.aiCredits} Credits Left",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = RoyalBlueDeep
+                                    )
+                                    Text(
+                                        text = "Cloud sync & pro limits locked. Upgrade now to save your creations permanently.",
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = TextSecondaryLight
+                                    )
+                                }
+                                Button(
+                                    onClick = { showUpgradeDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = GoldAccent,
+                                        contentColor = RoyalBlueDeep
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("dashboard_upgrade_guest_btn")
+                                ) {
+                                    Text("Upgrade", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                        }
+                    }
+                } else if (user.authProvider == "Email" && !user.isEmailVerified) {
+                    item {
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.2.dp, AmberWarning),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .testTag("dashboard_email_verification_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MarkEmailUnread,
+                                        contentDescription = null,
+                                        tint = AmberWarning,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Email Verification Pending",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = RoyalBlueDeep
+                                        )
+                                        Text(
+                                            text = "Verify ${user.email} to secure your account.",
+                                            fontSize = 11.sp,
+                                            color = TextSecondaryLight
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            isVerificationBusy = true
+                                            AuthManager.resendEmailVerification(
+                                                onSuccess = { msg ->
+                                                    isVerificationBusy = false
+                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                },
+                                                onError = { err ->
+                                                    isVerificationBusy = false
+                                                    Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                                                }
+                                            )
+                                        },
+                                        enabled = !isVerificationBusy,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("dashboard_resend_verification_btn")
+                                    ) {
+                                        Text("Resend Email", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            isVerificationBusy = true
+                                            AuthManager.refreshEmailVerificationStatus { _, msg ->
+                                                isVerificationBusy = false
+                                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                            }
+                                        },
+                                        enabled = !isVerificationBusy,
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = VibrantPurple),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("dashboard_refresh_verification_btn")
+                                    ) {
+                                        Text("I've Verified", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // 2. HERO BANNER
@@ -261,6 +428,13 @@ fun DashboardScreen(
                 }
             }
         }
+    }
+
+    if (showUpgradeDialog) {
+        AccountUpgradeDialog(
+            onDismiss = { showUpgradeDialog = false },
+            onUpgraded = { showUpgradeDialog = false }
+        )
     }
 
     if (showAllToolsSheet) {

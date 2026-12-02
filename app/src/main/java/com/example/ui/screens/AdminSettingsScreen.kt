@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -38,6 +39,7 @@ import com.example.data.billing.PlayBillingManager
 import com.example.data.firebase.FirebaseManager
 import com.example.data.remote.CloudflareEdgeClient
 import com.example.data.remote.GeminiWebhookClient
+import com.example.ui.components.AccountUpgradeDialog
 import com.example.ui.components.BrandKitSection
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
@@ -123,6 +125,8 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
     var showAccountDeletionDialog by remember { mutableStateOf(false) }
     var userDeletionEmailInput by remember { mutableStateOf("") }
     var isDeletionSubmitted by remember { mutableStateOf(false) }
+    var showUpgradeGuestDialog by remember { mutableStateOf(false) }
+    var isVerificationBusy by remember { mutableStateOf(false) }
 
     val tiers = listOf(
         "Free" to "10 Generations/day • Basic Templates",
@@ -163,15 +167,42 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    val isGuestUser = currentUser?.isGuest == true
+                    val isEmailUser = currentUser?.authProvider == "Email" && !isGuestUser
+                    val isEmailVerified = currentUser?.isEmailVerified == true
+                    val accountHeader = when {
+                        isGuestUser -> "🧭 Guest Preview Account"
+                        isEmailUser -> "✉️ Email Creator Account"
+                        else -> "👤 Google Creator Account"
+                    }
+                    val badgeLabel = when {
+                        isGuestUser -> "Guest Mode"
+                        isEmailUser && isEmailVerified -> "Email Verified"
+                        isEmailUser -> "Verification Pending"
+                        else -> "Google Verified"
+                    }
+                    val badgeColor = when {
+                        isGuestUser -> AmberWarning
+                        isEmailUser && isEmailVerified -> EmeraldSuccess
+                        isEmailUser -> AmberWarning
+                        else -> Color(0xFF4285F4)
+                    }
+                    val badgeIcon = when {
+                        isGuestUser -> Icons.Default.Explore
+                        isEmailUser && !isEmailVerified -> Icons.Default.MarkEmailUnread
+                        else -> Icons.Default.Verified
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("👤 Google Creator Account", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(accountHeader, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Surface(
-                            color = Color(0xFF4285F4).copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(6.dp)
+                            color = badgeColor.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.testTag("settings_account_status_badge")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -179,16 +210,16 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.Verified,
-                                    contentDescription = "Google Verified",
-                                    tint = Color(0xFF4285F4),
+                                    badgeIcon,
+                                    contentDescription = badgeLabel,
+                                    tint = badgeColor,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = "Google Verified",
+                                    text = badgeLabel,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF4285F4)
+                                    color = badgeColor
                                 )
                             }
                         }
@@ -208,9 +239,9 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Google Profile Picture with Fallback Initial Avatar
+                                // Profile Picture with Fallback Initial Avatar
                                 val photoUrl = currentUser?.photoUrl
-                                val userInitial = currentUser?.name?.firstOrNull()?.uppercaseChar()?.toString() ?: "G"
+                                val userInitial = currentUser?.name?.firstOrNull()?.uppercaseChar()?.toString() ?: "A"
                                 Box(
                                     modifier = Modifier
                                         .size(54.dp)
@@ -232,7 +263,7 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                                                 .data(photoUrl)
                                                 .crossfade(true)
                                                 .build(),
-                                            contentDescription = "Google Profile Picture",
+                                            contentDescription = "Profile Picture",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
                                                 .fillMaxSize()
@@ -244,7 +275,7 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = currentUser?.name ?: "Google Creator",
+                                        text = currentUser?.name ?: "Creator",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp,
                                         maxLines = 1,
@@ -252,7 +283,8 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                                         modifier = Modifier.testTag("profile_google_name")
                                     )
                                     Text(
-                                        text = currentUser?.email ?: "",
+                                        text = currentUser?.email?.takeIf { it.isNotBlank() }
+                                            ?: if (isGuestUser) "Temporary Guest Session" else "",
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -260,7 +292,7 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                                         modifier = Modifier.testTag("profile_google_email")
                                     )
                                     Text(
-                                        text = "Google ID: ${currentUser?.uid?.take(14) ?: "verified"}",
+                                        text = "${currentUser?.authProvider ?: "Firebase"} ID: ${currentUser?.uid?.take(14) ?: "verified"}",
                                         fontSize = 10.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                     )
@@ -294,20 +326,112 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                         }
                     }
 
-                    // Log Out Action (returns user to Welcome Screen)
+                    if (isEmailUser && !isEmailVerified) {
+                        Surface(
+                            color = AmberWarning.copy(alpha = 0.1f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Verify your email (${currentUser?.email.orEmpty()}) to confirm account ownership.",
+                                    fontSize = 11.sp,
+                                    color = RoyalBlueDeep,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            isVerificationBusy = true
+                                            AuthManager.resendEmailVerification(
+                                                onSuccess = { msg ->
+                                                    isVerificationBusy = false
+                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                },
+                                                onError = { err ->
+                                                    isVerificationBusy = false
+                                                    Toast.makeText(context, err, Toast.LENGTH_LONG).show()
+                                                }
+                                            )
+                                        },
+                                        enabled = !isVerificationBusy,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_resend_verification_btn")
+                                    ) {
+                                        Text("Resend Email", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            isVerificationBusy = true
+                                            AuthManager.refreshEmailVerificationStatus { _, msg ->
+                                                isVerificationBusy = false
+                                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                            }
+                                        },
+                                        enabled = !isVerificationBusy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = VibrantPurple),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_refresh_verification_btn")
+                                    ) {
+                                        Text("Check Status", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (isGuestUser) {
+                        Button(
+                            onClick = { showUpgradeGuestDialog = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GoldAccent,
+                                contentColor = RoyalBlueDeep
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_upgrade_guest_btn")
+                        ) {
+                            Icon(Icons.Default.Upgrade, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Upgrade to Permanent Account (Keep Data)",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = RoyalBlueDeep
+                            )
+                        }
+                    }
+
+                    // Log Out Action (returns user to Auth Screen)
                     Button(
                         onClick = {
+                            val logoutToast = if (isGuestUser) {
+                                "Guest session ended. Sign in anytime to continue."
+                            } else {
+                                "Signed out successfully."
+                            }
                             AuthManager.signOut(context) {
-                                Toast.makeText(context, "Signed out. Please continue with Google to sign back in.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, logoutToast, Toast.LENGTH_LONG).show()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = RoseError.copy(alpha = 0.15f), contentColor = RoseError),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_logout_btn")
                     ) {
-                        Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(16.dp), tint = RoseError)
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp), tint = RoseError)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Sign Out of Google Account", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = RoseError)
+                        Text(
+                            text = if (isGuestUser) "Exit Guest Session" else "Sign Out",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = RoseError
+                        )
                     }
                 }
             }
@@ -1788,6 +1912,13 @@ You hold the absolute right to purge all data at any time via Settings > Delete 
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (showUpgradeGuestDialog) {
+        AccountUpgradeDialog(
+            onDismiss = { showUpgradeGuestDialog = false },
+            onUpgraded = { showUpgradeGuestDialog = false }
         )
     }
 }

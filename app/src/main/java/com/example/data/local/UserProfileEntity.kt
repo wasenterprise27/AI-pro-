@@ -14,6 +14,8 @@ data class UserProfileEntity(
     val planTier: String = "Pro",
     val aiCredits: Int = 100,
     val totalGenerations: Int = 0,
+    val isEmailVerified: Boolean = false,
+    val isGuest: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

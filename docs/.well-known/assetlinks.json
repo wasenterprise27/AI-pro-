@@ -1,0 +1,16 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aistudio.contentgenai.vyrkzp",
+      "sha256_cert_fingerprints": [
+        "38:A6:1E:44:63:2C:EA:93:6A:7D:B9:0F:C3:5C:9B:42:81:1B:1D:59:05:BC:C6:AA:53:89:51:A2:12:1C:47:92",
+        "EF:42:02:6B:39:C9:23:9F:FB:19:98:E7:42:06:22:28:CB:80:6C:51:B8:BF:D5:2E:F4:5A:11:9B:EF:07:F9:79"
+      ]
+    }
+  }
+]
