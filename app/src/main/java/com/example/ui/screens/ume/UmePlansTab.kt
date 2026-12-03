@@ -166,6 +166,23 @@ fun UmePlansTab(
             )
         }
 
+        if (subProducts.all { !it.isConfigured }) {
+            item {
+                Surface(
+                    color = AmberWarning.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Already subscribed on Google Play? Tap Restore above to sync your active subscription, or ask Admin to link Play Console Subscription SKUs in Admin Settings.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+        }
+
         items(subProducts) { product ->
             PlayProductRowCard(
                 product = product,

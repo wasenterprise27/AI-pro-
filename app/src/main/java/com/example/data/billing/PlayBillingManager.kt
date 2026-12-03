@@ -8,6 +8,10 @@ import com.android.billingclient.api.*
 import com.android.billingclient.api.BillingClient.BillingResponseCode
 import com.android.billingclient.api.BillingClient.ProductType
 import com.example.data.auth.AuthManager
+import com.example.monetization.UmeApiResult
+import com.example.monetization.UmeBackendRepository
+import com.example.monetization.UmeSubscription
+import com.example.monetization.UmeWallet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -118,6 +122,7 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
             .enablePendingPurchases(
                 PendingPurchasesParams.newBuilder()
                     .enableOneTimeProducts()
+                    .enablePrepaidPlans()
                     .build()
             )
             .build()
@@ -261,15 +266,15 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
      * Launches Google Play purchase bottom sheet flow for the specified product.
      */
     fun launchPurchaseFlow(activity: Activity, productId: String) {
-        if (_isSandboxMode.value) {
-            simulateSandboxPurchase(productId)
-            return
-        }
-
         val client = billingClient
-        if (client == null || !client.isReady) {
-            Log.i(TAG, "Billing service not ready on device. Triggering test sandbox purchase flow.")
-            simulateSandboxPurchase(productId)
+        if (_isSandboxMode.value || client == null || !client.isReady) {
+            Log.w(TAG, "Billing service unavailable for $productId")
+            _purchaseEvents.tryEmit(
+                BillingPurchaseEvent.Error(
+                    "Google Play Billing is not connected on this device. Install from Google Play to complete verified purchases."
+                )
+            )
+            _statusMessage.value = "Google Play Billing unavailable"
             return
         }
 
@@ -277,8 +282,12 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
         val productDetails = product?.productDetails
 
         if (productDetails == null) {
-            Log.w(TAG, "ProductDetails for $productId not found in Google Play query. Using test sandbox purchase.")
-            simulateSandboxPurchase(productId)
+            Log.w(TAG, "ProductDetails for $productId not found in Google Play query.")
+            _purchaseEvents.tryEmit(
+                BillingPurchaseEvent.Error(
+                    "Product '$productId' is not active in Google Play Console yet."
+                )
+            )
             return
         }
 
@@ -294,17 +303,12 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
 
         val responseCode = client.launchBillingFlow(activity, flowParams).responseCode
         if (responseCode != BillingResponseCode.OK) {
-            Log.w(TAG, "launchBillingFlow response code=$responseCode. Falling back to test purchase.")
-            simulateSandboxPurchase(productId)
-        }
-    }
-
-    /**
-     * Simulates purchase verification for sandbox testing in emulator environments without Play Store services.
-     */
-    fun simulateSandboxPurchase(productId: String) {
-        scope.launch {
-            grantPremiumEntitlement(productId)
+            Log.w(TAG, "launchBillingFlow response code=$responseCode")
+            _purchaseEvents.tryEmit(
+                BillingPurchaseEvent.Error(
+                    "Unable to launch Google Play checkout (code=$responseCode)."
+                )
+            )
         }
     }
 
@@ -393,63 +397,138 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
         return true
     }
 
+    internal fun inferBillingCycle(productId: String, productType: String): String {
+        val lower = productId.trim().lowercase()
+        return when {
+            lower.contains("credits") || productId == PRODUCT_CREDITS_100 -> "NONE"
+            productType == ProductType.SUBS -> {
+                if (lower.contains("annual") || lower.contains("year")) "ANNUAL" else "MONTHLY"
+            }
+            else -> "LIFETIME"
+        }
+    }
+
     /**
-     * Acknowledges non-consumable items and consumes consumable credits pack.
+     * Verifies every purchase on the Firebase Cloud Functions backend before consuming/acknowledging
+     * and syncing server-authoritative wallet credits & plan tier into AuthManager.
      */
-    private fun processVerifiedPurchase(purchase: Purchase) {
+    private fun processVerifiedPurchase(
+        purchase: Purchase,
+        productTypeHint: String = ProductType.INAPP
+    ) {
         val client = billingClient ?: return
         val productIds = purchase.products
 
         scope.launch {
             for (productId in productIds) {
-                if (productId == PRODUCT_CREDITS_100) {
-                    // Consumable product: Consume purchase so user can buy it again
-                    val consumeParams = ConsumeParams.newBuilder()
-                        .setPurchaseToken(purchase.purchaseToken)
-                        .build()
-
-                    val consumeResult = withContext(Dispatchers.IO) {
-                        client.consumePurchase(consumeParams)
-                    }
-
-                    if (consumeResult.billingResult.responseCode == BillingResponseCode.OK) {
-                        Log.d(TAG, "Successfully consumed purchase for $productId. Adding credits...")
-                        withContext(Dispatchers.Main) {
-                            AuthManager.addCredits(100)
-                            _purchaseEvents.tryEmit(
-                                BillingPurchaseEvent.Success(
-                                    productId = productId,
-                                    message = "🎉 Successfully added +100 Premium AI Generation Credits!"
-                                )
-                            )
-                            _statusMessage.value = "+100 AI Credits added"
-                        }
-                    } else {
-                        Log.e(TAG, "Failed to consume purchase for $productId: code=${consumeResult.billingResult.responseCode}")
-                        _purchaseEvents.tryEmit(BillingPurchaseEvent.Error("Failed to deliver credits. Please contact support with orderId: ${purchase.orderId}"))
-                    }
+                val productDetails = _availableProducts.value.find { it.productId == productId }?.productDetails
+                val resolvedProductType = if (
+                    productTypeHint == ProductType.SUBS ||
+                    productDetails?.productType == ProductType.SUBS ||
+                    productId.contains("monthly", ignoreCase = true) ||
+                    productId.contains("annual", ignoreCase = true) ||
+                    productId.contains("sub", ignoreCase = true)
+                ) {
+                    ProductType.SUBS
                 } else {
-                    // Non-consumable product: Acknowledge purchase once
-                    if (!purchase.isAcknowledged) {
-                        val acknowledgeParams = AcknowledgePurchaseParams.newBuilder()
-                            .setPurchaseToken(purchase.purchaseToken)
-                            .build()
+                    ProductType.INAPP
+                }
 
-                        val ackResult = withContext(Dispatchers.IO) {
-                            client.acknowledgePurchase(acknowledgeParams)
-                        }
+                val subPhase = productDetails?.subscriptionOfferDetails?.firstOrNull()
+                    ?.pricingPhases?.pricingPhaseList?.lastOrNull()
+                val inappOffer = productDetails?.oneTimePurchaseOfferDetails
+                val reportedAmountUsd = if (resolvedProductType == ProductType.SUBS) {
+                    (subPhase?.priceAmountMicros ?: 0L) / 1_000_000.0
+                } else {
+                    (inappOffer?.priceAmountMicros ?: 0L) / 1_000_000.0
+                }
+                val currencyCode = if (resolvedProductType == ProductType.SUBS) {
+                    subPhase?.priceCurrencyCode?.takeIf { it.isNotBlank() } ?: "USD"
+                } else {
+                    inappOffer?.priceCurrencyCode?.takeIf { it.isNotBlank() } ?: "USD"
+                }
+                val billingCycle = inferBillingCycle(productId, resolvedProductType)
+                val isConsumable = productId == PRODUCT_CREDITS_100 || productId.contains("credits", ignoreCase = true)
 
-                        if (ackResult.responseCode == BillingResponseCode.OK) {
-                            Log.d(TAG, "Purchase acknowledged successfully for $productId")
-                            grantPremiumEntitlement(productId)
+                val serverResult = UmeBackendRepository.verifyAndRecordPlayPurchase(
+                    productId = productId,
+                    productType = resolvedProductType,
+                    billingCycle = billingCycle,
+                    purchaseToken = purchase.purchaseToken,
+                    orderId = purchase.orderId.orEmpty(),
+                    packageName = purchase.packageName.ifBlank {
+                        appContext?.packageName ?: "com.aistudio.contentgenai.vyrkzp"
+                    },
+                    reportedAmountUsd = reportedAmountUsd,
+                    currencyCode = currencyCode
+                )
+
+                when (serverResult) {
+                    is UmeApiResult.Error -> {
+                        if (serverResult.code == 409) {
+                            // Already credited on backend; finish Play consume/ack and sync authoritative wallet + plan state
+                            if (isConsumable) {
+                                withContext(Dispatchers.IO) {
+                                    client.consumePurchase(
+                                        ConsumeParams.newBuilder()
+                                            .setPurchaseToken(purchase.purchaseToken)
+                                            .build()
+                                    )
+                                }
+                            } else if (!purchase.isAcknowledged) {
+                                withContext(Dispatchers.IO) {
+                                    client.acknowledgePurchase(
+                                        AcknowledgePurchaseParams.newBuilder()
+                                            .setPurchaseToken(purchase.purchaseToken)
+                                            .build()
+                                    )
+                                }
+                            }
+                            when (val synced = UmeBackendRepository.fetchUserState()) {
+                                is UmeApiResult.Success -> {
+                                    grantVerifiedEntitlement(
+                                        productId = productId,
+                                        wallet = synced.data.wallet,
+                                        subscription = synced.data.subscription
+                                    )
+                                }
+                                is UmeApiResult.Error -> {
+                                    Log.w(TAG, "409 duplicate purchase sync failed: ${synced.message}")
+                                }
+                            }
+                            Log.i(TAG, "Duplicate purchase token handled idempotently for $productId")
                         } else {
-                            Log.e(TAG, "Failed to acknowledge purchase: code=${ackResult.responseCode}")
-                            _purchaseEvents.tryEmit(BillingPurchaseEvent.Error("Purchase could not be acknowledged: ${ackResult.debugMessage}"))
+                            Log.e(TAG, "Backend purchase verification failed for $productId: ${serverResult.message}")
+                            _purchaseEvents.tryEmit(BillingPurchaseEvent.Error(serverResult.message, serverResult.code))
                         }
-                    } else {
-                        // Already acknowledged in prior session
-                        Log.d(TAG, "Purchase already acknowledged for $productId. Granting entitlement.")
-                        grantPremiumEntitlement(productId)
+                    }
+                    is UmeApiResult.Success -> {
+                        val (_, wallet, subscription) = serverResult.data
+                        if (isConsumable) {
+                            val consumeParams = ConsumeParams.newBuilder()
+                                .setPurchaseToken(purchase.purchaseToken)
+                                .build()
+                            val consumeResult = withContext(Dispatchers.IO) {
+                                client.consumePurchase(consumeParams)
+                            }
+                            if (consumeResult.billingResult.responseCode != BillingResponseCode.OK) {
+                                Log.e(TAG, "Failed to consume verified purchase $productId: code=${consumeResult.billingResult.responseCode}")
+                            }
+                            grantVerifiedEntitlement(productId, wallet, subscription)
+                        } else {
+                            if (!purchase.isAcknowledged) {
+                                val ackParams = AcknowledgePurchaseParams.newBuilder()
+                                    .setPurchaseToken(purchase.purchaseToken)
+                                    .build()
+                                val ackResult = withContext(Dispatchers.IO) {
+                                    client.acknowledgePurchase(ackParams)
+                                }
+                                if (ackResult.responseCode != BillingResponseCode.OK) {
+                                    Log.e(TAG, "Failed to acknowledge verified purchase $productId: code=${ackResult.responseCode}")
+                                }
+                            }
+                            grantVerifiedEntitlement(productId, wallet, subscription)
+                        }
                     }
                 }
             }
@@ -457,19 +536,26 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
     }
 
     /**
-     * Unlocks premium features upon verified acknowledgement.
+     * Updates client display state strictly from server-verified wallet & subscription values.
      */
-    private suspend fun grantPremiumEntitlement(productId: String) {
+    private suspend fun grantVerifiedEntitlement(
+        productId: String,
+        wallet: UmeWallet,
+        subscription: UmeSubscription
+    ) {
         withContext(Dispatchers.Main) {
+            AuthManager.applyServerMonetizationSnapshot(
+                availableCredits = wallet.availableCredits,
+                planTier = subscription.planTier.displayName
+            )
             when (productId) {
                 PRODUCT_LIFETIME_PRO -> {
                     _isLifetimeProPurchased.value = true
                     prefs?.edit()?.putBoolean(KEY_IS_LIFETIME_PRO, true)?.apply()
-                    AuthManager.updatePlanTier("Pro")
                     _purchaseEvents.tryEmit(
                         BillingPurchaseEvent.Success(
                             productId = productId,
-                            message = "🎉 Pro Lifetime Access unlocked! Unlimited generation enabled."
+                            message = "Pro Lifetime Access verified! Wallet: ${wallet.availableCredits} credits."
                         )
                     )
                     _statusMessage.value = "Pro Lifetime Access Active"
@@ -477,11 +563,10 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
                 PRODUCT_BUSINESS_PASS -> {
                     _isBusinessPassPurchased.value = true
                     prefs?.edit()?.putBoolean(KEY_IS_BUSINESS_PASS, true)?.apply()
-                    AuthManager.updatePlanTier("Business")
                     _purchaseEvents.tryEmit(
                         BillingPurchaseEvent.Success(
                             productId = productId,
-                            message = "🎉 Business VIP Creator Pass unlocked! Team tools & white-label active."
+                            message = "Business VIP Creator Pass verified! Wallet: ${wallet.availableCredits} credits."
                         )
                     )
                     _statusMessage.value = "Business VIP Pass Active"
@@ -490,10 +575,23 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
                     _purchaseEvents.tryEmit(
                         BillingPurchaseEvent.Success(
                             productId = productId,
-                            message = "🎉 100 AI Generation Credits added to your account!"
+                            message = "+100 AI Credits verified! Wallet balance: ${wallet.availableCredits} credits."
                         )
                     )
-                    _statusMessage.value = "100 Credits Added"
+                    _statusMessage.value = "Wallet: ${wallet.availableCredits} Credits"
+                }
+                else -> {
+                    if (subscription.planTier.name != "FREE") {
+                        _isLifetimeProPurchased.value = subscription.planTier.name == "PRO"
+                        _isBusinessPassPurchased.value = subscription.planTier.name == "BUSINESS"
+                        _purchaseEvents.tryEmit(
+                            BillingPurchaseEvent.Success(
+                                productId = productId,
+                                message = "${subscription.planTier.displayName} Subscription active! Wallet: ${wallet.availableCredits} credits."
+                            )
+                        )
+                        _statusMessage.value = "${subscription.planTier.displayName} Subscription Active"
+                    }
                 }
             }
         }
@@ -541,41 +639,47 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
             return
         }
 
-        val params = QueryPurchasesParams.newBuilder()
-            .setProductType(ProductType.INAPP)
-            .build()
+        scope.launch {
+            var restoredCount = 0
 
-        client.queryPurchasesAsync(params) { billingResult, purchases ->
-            if (billingResult.responseCode == BillingResponseCode.OK) {
-                var restoredCount = 0
-                for (purchase in purchases) {
+            val subsRes = client.queryPurchasesAsync(
+                QueryPurchasesParams.newBuilder().setProductType(ProductType.SUBS).build()
+            )
+            if (subsRes.billingResult.responseCode == BillingResponseCode.OK) {
+                for (purchase in subsRes.purchasesList) {
                     if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED && verifyPurchaseLocally(purchase)) {
                         restoredCount++
-                        processVerifiedPurchase(purchase)
+                        processVerifiedPurchase(purchase, productTypeHint = ProductType.SUBS)
                     }
                 }
-                if (!silent) {
-                    if (restoredCount > 0) {
-                        _purchaseEvents.tryEmit(
-                            BillingPurchaseEvent.Restored(
-                                count = restoredCount,
-                                message = "Restored $restoredCount active Google Play purchase(s) successfully!"
-                            )
-                        )
-                    } else {
-                        _purchaseEvents.tryEmit(
-                            BillingPurchaseEvent.Restored(
-                                count = 0,
-                                message = "No prior active Google Play purchases found for this account."
-                            )
-                        )
+            }
+
+            val inappRes = client.queryPurchasesAsync(
+                QueryPurchasesParams.newBuilder().setProductType(ProductType.INAPP).build()
+            )
+            if (inappRes.billingResult.responseCode == BillingResponseCode.OK) {
+                for (purchase in inappRes.purchasesList) {
+                    if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED && verifyPurchaseLocally(purchase)) {
+                        restoredCount++
+                        processVerifiedPurchase(purchase, productTypeHint = ProductType.INAPP)
                     }
                 }
-            } else {
-                Log.e(TAG, "Failed to restore purchases: code=${billingResult.responseCode}")
-                if (!silent) {
+            }
+
+            if (!silent) {
+                if (restoredCount > 0) {
                     _purchaseEvents.tryEmit(
-                        BillingPurchaseEvent.Error("Failed to query purchases from Google Play (code ${billingResult.responseCode}).")
+                        BillingPurchaseEvent.Restored(
+                            count = restoredCount,
+                            message = "Restored $restoredCount active Google Play purchase(s)/subscription(s)!"
+                        )
+                    )
+                } else {
+                    _purchaseEvents.tryEmit(
+                        BillingPurchaseEvent.Restored(
+                            count = 0,
+                            message = "No prior active Google Play purchases found for this account."
+                        )
                     )
                 }
             }

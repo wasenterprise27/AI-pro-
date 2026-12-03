@@ -1168,14 +1168,14 @@ object AuthManager {
     private fun persistProfileLocallyAndCloud(user: UserProfile) {
         persistSessionPrefs(user)
         val activeBackend = backend
+        if (!user.isGuest) {
+            activeBackend.syncCloudProfile(user)
+        }
         scope.launch {
             runCatching {
                 appDatabase?.contentDao()?.upsertUserProfile(user.toEntity())
             }.onFailure {
                 logWarn("Unable to persist profile to Room", it)
-            }
-            if (!user.isGuest) {
-                activeBackend.syncCloudProfile(user)
             }
         }
     }
@@ -1286,6 +1286,57 @@ object AuthManager {
         _currentUser.value = updated
         _authState.value = AuthState.Authenticated(updated)
         persistProfileLocallyAndCloud(updated)
+    }
+
+    /**
+     * Records a completed server-verified AI generation, syncing the authoritative server
+     * credit balance and incrementing totalGenerations without triggering a stale client overwrite.
+     */
+    fun recordVerifiedGeneration(serverAvailableCredits: Int? = null, planTier: String? = null) {
+        val current = _currentUser.value ?: return
+        val nextCredits = (serverAvailableCredits ?: (current.aiCredits - 1)).coerceAtLeast(0)
+        val nextTier = planTier?.takeIf { it.isNotBlank() } ?: current.planTier
+        val updated = current.copy(
+            aiCredits = nextCredits,
+            planTier = nextTier,
+            totalGenerations = current.totalGenerations + 1
+        )
+        _currentUser.value = updated
+        _authState.value = AuthState.Authenticated(updated)
+        persistSessionPrefs(updated)
+        scope.launch {
+            runCatching {
+                appDatabase?.contentDao()?.upsertUserProfile(updated.toEntity())
+            }.onFailure {
+                logWarn("Unable to cache verified generation snapshot to Room", it)
+            }
+        }
+    }
+
+    /**
+     * Synchronizes authoritative server-side wallet balance & subscription plan tier from
+     * UME Cloud Functions into local UI/cache state without trusting client-supplied balances.
+     */
+    fun applyServerMonetizationSnapshot(availableCredits: Int, planTier: String? = null) {
+        val current = _currentUser.value ?: return
+        val normalizedCredits = availableCredits.coerceAtLeast(0)
+        val nextTier = planTier?.takeIf { it.isNotBlank() } ?: current.planTier
+        if (current.aiCredits == normalizedCredits && current.planTier == nextTier) return
+
+        val updated = current.copy(
+            aiCredits = normalizedCredits,
+            planTier = nextTier
+        )
+        _currentUser.value = updated
+        _authState.value = AuthState.Authenticated(updated)
+        persistSessionPrefs(updated)
+        scope.launch {
+            runCatching {
+                appDatabase?.contentDao()?.upsertUserProfile(updated.toEntity())
+            }.onFailure {
+                logWarn("Unable to cache synced monetization snapshot to Room", it)
+            }
+        }
     }
 
     private fun UserProfile.toEntity(): UserProfileEntity = UserProfileEntity(

@@ -1,8 +1,9 @@
 import { enableFirebaseTelemetry } from '@genkit-ai/firebase';
 import { genkit, z } from 'genkit';
-import { googleAI, gemini15Flash } from '@genkit-ai/googleai';
+import { googleAI } from '@genkit-ai/googleai';
 import { onCallGenkit } from 'firebase-functions/https';
 import * as admin from 'firebase-admin';
+import { geminiApiKeySecret } from './security/guard';
 
 // Initialize Firebase OpenTelemetry tracing and metrics for Cloud Monitoring
 enableFirebaseTelemetry();
@@ -14,7 +15,7 @@ if (!admin.apps.length) {
 // Initialize Genkit instance with Gemini models
 export const ai = genkit({
   plugins: [googleAI()],
-  model: gemini15Flash,
+  model: googleAI.model('gemini-2.5-flash'),
 });
 
 /**
@@ -23,6 +24,7 @@ export const ai = genkit({
 export const generateViralContent = onCallGenkit(
   {
     authPolicy: (auth) => !!auth,
+    secrets: [geminiApiKeySecret],
   },
   ai.defineFlow(
     {
@@ -51,18 +53,20 @@ Generate:
 2. A viral caption optimized for engagement.
 3. 5 trending, niche-specific hashtags.
 4. A high-converting call to action (CTA).`,
+        output: {
+          schema: z.object({
+            hooks: z.array(z.string()),
+            caption: z.string(),
+            hashtags: z.array(z.string()),
+            cta: z.string(),
+          }),
+        },
       });
 
-      return {
-        hooks: [
-          `Stop scrolling if you care about ${input.topic}!`,
-          `The biggest secret about ${input.topic} in 2026...`,
-          `Why 99% of people fail at ${input.topic} (and how to win).`,
-        ],
-        caption: response.text,
-        hashtags: [`#${input.platform}`, '#ViralContent', '#GrowthTips', '#CreatorEconomy'],
-        cta: 'Save this post and comment your favorite tip below!',
-      };
+      if (!response.output) {
+        throw new Error('Gemini did not return structured viral content output.');
+      }
+      return response.output;
     }
   )
 );
@@ -73,6 +77,7 @@ Generate:
 export const generateVideoScript = onCallGenkit(
   {
     authPolicy: (auth) => !!auth,
+    secrets: [geminiApiKeySecret],
   },
   ai.defineFlow(
     {
@@ -95,40 +100,40 @@ export const generateVideoScript = onCallGenkit(
       }),
     },
     async (input) => {
-      const prompt = `Write a viral ${input.durationSeconds}-second short-form video script about "${input.topic}".
-Include shot directions, punchy voiceover lines, and on-screen text directives.`;
+      const response = await ai.generate({
+        prompt: `Write a viral ${input.durationSeconds}-second short-form video script about "${input.topic}".
+Include shot directions, punchy voiceover lines, and on-screen text directives.`,
+        output: {
+          schema: z.object({
+            title: z.string(),
+            scenes: z.array(
+              z.object({
+                sceneNumber: z.number(),
+                durationSeconds: z.number(),
+                visualDescription: z.string(),
+                voiceoverText: z.string(),
+                onScreenText: z.string(),
+              })
+            ),
+          }),
+        },
+      });
 
-      const response = await ai.generate({ prompt });
-
-      return {
-        title: `Viral Script: ${input.topic}`,
-        scenes: [
-          {
-            sceneNumber: 1,
-            durationSeconds: 3,
-            visualDescription: 'Fast zoom-in on presenter with energetic expression, holding prop.',
-            voiceoverText: `Wait, don't scroll! You need to hear this about ${input.topic}.`,
-            onScreenText: `WAIT! 🚨 ${input.topic.toUpperCase()}`,
-          },
-          {
-            sceneNumber: 2,
-            durationSeconds: 15,
-            visualDescription: 'B-roll showcase cut with rapid transitions and highlighted pointers.',
-            voiceoverText: response.text.slice(0, 200),
-            onScreenText: 'KEY STRATEGY 💡',
-          },
-          {
-            sceneNumber: 3,
-            durationSeconds: 12,
-            visualDescription: 'Host back on camera pointing down to comment button.',
-            voiceoverText: 'Hit follow for part 2 and tap the link in bio to get our template!',
-            onScreenText: 'FOLLOW FOR MORE 🚀',
-          },
-        ],
-      };
+      if (!response.output) {
+        throw new Error('Gemini did not return structured video script output.');
+      }
+      return response.output;
     }
   )
 );
+
+// Social Copy, Scripts, Video Prompts & AI Copilot Cloud Functions
+export {
+  cgGenerateContentPackage,
+  cgGenerateVideoScript,
+  cgGenerateVideoPromptPlan,
+  cgAiAssistantChat,
+} from './content/contentGenerator';
 
 // Universal Monetization Engine (UME 1.0) Cloud Functions
 export {
@@ -149,3 +154,69 @@ export {
   umeAdMobSsvCallback,
 } from './monetization/endpoints';
 
+// AI Video Studio Cloud Functions
+export {
+  vsGetCapabilities,
+  vsGenerateStoryboard,
+  vsUpdateStoryboard,
+  vsApproveStoryboard,
+  vsListStoryboards,
+  vsCreateVideoJob,
+  vsPollVideoJob,
+  vsCancelVideoJob,
+  vsListVideoJobs,
+  vsSynthesizeVoiceover,
+  vsListLibrary,
+  vsSaveProject,
+  vsDeleteProject,
+  vsCreateFolder,
+  vsDeleteFolder,
+  vsRecordExport,
+  vsReportContent,
+  vsAdminGetDashboard,
+  vsAdminSaveProviderConfig,
+  vsAdminResolveJob,
+  vsAdminResolveReport,
+  vsDownloadVideoAsset,
+} from './videoStudio/endpoints';
+
+// Artist Music Upload, Streaming & Dual Monetization Cloud Functions
+export {
+  msGetHome,
+  msGetArtistPage,
+  msToggleFollow,
+  msToggleLike,
+  msManagePlaylist,
+  msApplyArtist,
+  msGetArtistDashboard,
+  msUpdateArtistProfile,
+  msSaveAlbum,
+  msInitiateTrackUpload,
+  msUploadTrackMedia,
+  msRetryTrackUpload,
+  msUpdateTrack,
+  msDeleteTrack,
+  msRecordStreamEvent,
+  msVerifyRewardedDownload,
+  msVerifyMusicPurchase,
+  msRequestDownload,
+  msSavePayoutAccount,
+  msRequestWithdrawal,
+  msReportContent,
+  msAdminGetOverview,
+  msAdminReviewArtist,
+  msAdminModerateTrack,
+  msAdminSaveGenre,
+  msAdminUpdateRoyaltySettings,
+  msAdminRecordAdRevenuePool,
+  msAdminPaymentAdjustment,
+  msAdminProcessWithdrawal,
+  msAdminResolveReport,
+  msStreamAudio,
+  msDownloadAudio,
+  msGetArtwork,
+  msStartLivestream,
+  msEndLivestream,
+  msListLivestreams,
+  msJoinLivestream,
+} from './music/endpoints';

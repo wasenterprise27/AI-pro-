@@ -96,5 +96,199 @@ service cloud.firestore {
       allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
       allow write: if false;
     }
+
+    // AI Video Studio zero-trust collections (all mutations strictly via Cloud Functions)
+    match /video_provider_configs/{providerId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /video_provider_secrets/{providerId} {
+      allow read, write: if false;
+    }
+
+    match /video_provider_usage/{statId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /video_credit_reservations/{reservationId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /video_storyboards/{storyboardId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /video_jobs/{jobId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /video_projects/{projectId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /video_folders/{folderId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /video_reported_content/{reportId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    // Artist Music Upload, Streaming & Dual Monetization zero-trust collections
+    // All mutations are enforced server-side in Cloud Functions; raw audio blobs are strictly server-only.
+    match /royalty_settings/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /music_genres/{genreId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /artist_applications/{appId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /artist_profiles/{artistId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /artist_wallets/{artistId} {
+      allow read: if isOwner(artistId) || isAdmin();
+      allow write: if false;
+    }
+
+    match /artist_earnings/{entryId} {
+      allow read: if isAuthenticated() && (resource.data.artistId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /music_albums/{albumId} {
+      allow read: if isAuthenticated() && (
+        resource.data.moderationStatus == 'APPROVED' ||
+        resource.data.artistId == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if false;
+    }
+
+    match /music_tracks/{trackId} {
+      allow read: if isAuthenticated() && (
+        (resource.data.moderationStatus == 'APPROVED' && resource.data.processingStatus == 'READY') ||
+        resource.data.artistId == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if false;
+    }
+
+    match /music_media_blobs/{trackId} {
+      allow read, write: if false;
+    }
+
+    match /user_follows/{followId} {
+      allow read: if isAuthenticated() && (
+        resource.data.followerUid == request.auth.uid ||
+        resource.data.artistId == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if false;
+    }
+
+    match /music_track_likes/{likeId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /playlists/{playlistId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /listening_history/{historyId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /stream_events/{eventId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.artistId == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if false;
+    }
+
+    match /music_entitlements/{entitlementId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /download_events/{downloadId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.artistId == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if false;
+    }
+
+    match /music_purchase_transactions/{purchaseTxId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.artistId == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if false;
+    }
+
+    match /ad_revenue_pools/{poolId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /payout_accounts/{accountId} {
+      allow read: if isAuthenticated() && (resource.data.artistId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /withdrawal_requests/{withdrawalId} {
+      allow read: if isAuthenticated() && (resource.data.artistId == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /music_reports/{reportId} {
+      allow read: if isAuthenticated() && (resource.data.reporterUid == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /music_livestreams/{streamId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /rate_limits/{docId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
   }
 }
+

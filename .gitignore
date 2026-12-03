@@ -21,3 +21,5 @@ backend/node_modules/
 backend/dist/
 backend/dist-test/
 backend/.env
+functions/node_modules/
+functions/dist-test/

@@ -23,6 +23,7 @@ import {
   RewardTransaction,
   TrackAffiliateClickSchema,
   UmeAuthContext,
+  UmeServiceError,
   UpdateMonetizationConfigSchema,
   UserSubscription,
   UserWallet,
@@ -31,16 +32,7 @@ import {
   WalletTransaction,
 } from './types';
 
-export class UmeServiceError extends Error {
-  constructor(
-    public readonly statusCode: number,
-    public readonly code: string,
-    message: string
-  ) {
-    super(message);
-    this.name = 'UmeServiceError';
-  }
-}
+export { UmeServiceError };
 
 const EXPECTED_PACKAGE_NAME = 'com.aistudio.contentgenai.vyrkzp';
 
@@ -282,66 +274,24 @@ export class UmeMonetizationService {
       );
     }
 
-    const pending = await this.store.getRewardByNonce(input.nonce);
-    if (!pending) {
-      throw new UmeServiceError(404, 'NONCE_NOT_FOUND', 'Reward verification nonce not found.');
-    }
-    if (pending.userId !== auth.uid) {
-      throw new UmeServiceError(403, 'PERMISSION_DENIED', 'Reward nonce does not belong to this user.');
-    }
-    if (pending.status !== 'PENDING') {
-      throw new UmeServiceError(409, 'DUPLICATE_REWARD', 'Reward nonce has already been processed.');
-    }
-
     const nowMs = Date.now();
-    if (nowMs - pending.createdAtMs > 15 * 60 * 1000) {
-      await this.store.saveRewardTransaction({ ...pending, status: 'REJECTED' });
-      throw new UmeServiceError(410, 'NONCE_EXPIRED', 'Reward nonce expired before completion.');
-    }
-
-    if (input.ssvTransactionId) {
-      const dupSsv = await this.store.getRewardBySsvTransactionId(input.ssvTransactionId);
-      if (dupSsv && dupSsv.rewardId !== pending.rewardId) {
-        throw new UmeServiceError(409, 'DUPLICATE_SSV_TRANSACTION', 'Duplicate AdMob SSV transaction ID.');
-      }
-    }
-
     const config = await this.store.getConfig();
-    const { startOfDayMs } = getPeriodKeys(nowMs);
-    const todayVerified = await this.store.countVerifiedRewardsForDay(auth.uid, startOfDayMs);
-    if (todayVerified >= config.dailyRewardedAdCap) {
-      throw new UmeServiceError(429, 'DAILY_REWARD_CAP_REACHED', 'Daily rewarded ad cap exceeded.');
+    if (!config.monetizationEnabled) {
+      throw new UmeServiceError(403, 'MONETIZATION_DISABLED', 'Monetization rewards are currently disabled.');
     }
 
-    const verifiedReward: RewardTransaction = {
-      ...pending,
-      ssvTransactionId: input.ssvTransactionId ?? '',
-      adUnitId: input.adUnitId,
-      status: 'VERIFIED',
-      verificationMethod: input.ssvTransactionId ? 'ADMOB_SSV_ECDSA' : 'SIGNED_NONCE_COMPLETION',
-      verifiedAtMs: nowMs,
-    };
-
-    const wallet = await this.store.getOrCreateWallet(auth.uid);
-    const updatedWallet: UserWallet = {
-      ...wallet,
-      availableCredits: wallet.availableCredits + verifiedReward.rewardAmount,
-      rewardCredits: wallet.rewardCredits + verifiedReward.rewardAmount,
-      lifetimeEarnedCredits: wallet.lifetimeEarnedCredits + verifiedReward.rewardAmount,
-      updatedAtMs: nowMs,
-    };
-
-    const tx: WalletTransaction = {
-      txId: `wtx_${crypto.randomUUID()}`,
-      userId: auth.uid,
-      type: 'REWARD_CREDIT',
-      amountDelta: verifiedReward.rewardAmount,
-      creditBucket: 'REWARD',
-      balanceAfter: updatedWallet.availableCredits,
-      source: 'admob_rewarded_video',
-      referenceId: verifiedReward.rewardId,
-      createdAtMs: nowMs,
-    };
+    const { startOfDayMs } = getPeriodKeys(nowMs);
+    const { reward: verifiedReward, wallet: updatedWallet, transaction: tx } =
+      await this.store.claimAndCreditRewardTransaction({
+        nonce: input.nonce,
+        userId: auth.uid,
+        adUnitId: input.adUnitId,
+        ssvTransactionId: input.ssvTransactionId,
+        nowMs,
+        dailyCap: config.dailyRewardedAdCap,
+        startOfDayMs,
+        txId: `wtx_${crypto.randomUUID()}`,
+      });
 
     const adEvent: AdvertisingEvent = {
       eventId: `adv_${crypto.randomUUID()}`,
@@ -356,9 +306,6 @@ export class UmeMonetizationService {
     };
 
     await Promise.all([
-      this.store.saveRewardTransaction(verifiedReward),
-      this.store.saveWallet(updatedWallet),
-      this.store.recordWalletTransaction(tx),
       this.store.saveAdvertisingEvent(adEvent),
       incrementAllPeriodReports(this.store, nowMs, {
         rewardedCompletions: 1,
@@ -497,47 +444,57 @@ export class UmeMonetizationService {
 
     const config = await this.store.getConfig();
     const nowMs = Date.now();
-    const wallet = await this.store.getOrCreateWallet(auth.uid);
-    let subscription = await this.store.getOrCreateSubscription(auth.uid);
 
     let creditsGranted = 0;
     let planGranted: PlanTier | 'NONE' = 'NONE';
     let resolvedCycle = input.billingCycle;
 
-    if (input.productId === config.iapProducts.credits100ProductId || input.productId.includes('credits')) {
+    const normalizedProductId = input.productId.trim().toLowerCase();
+
+    if (input.productId === config.iapProducts.credits100ProductId || normalizedProductId.includes('credits')) {
       creditsGranted = 100;
-    } else if (
-      input.productId === config.iapProducts.proLifetimeProductId ||
-      input.productId === config.subscriptionProducts.proMonthlyProductId ||
-      input.productId === config.subscriptionProducts.proAnnualProductId ||
-      input.productId.toLowerCase().includes('pro')
-    ) {
-      planGranted = 'PRO';
-      if (resolvedCycle === 'NONE') {
-        resolvedCycle =
-          input.productId === config.iapProducts.proLifetimeProductId
-            ? 'LIFETIME'
-            : input.productId === config.subscriptionProducts.proAnnualProductId
-              ? 'ANNUAL'
-              : 'MONTHLY';
-      }
-      creditsGranted = 250;
     } else if (
       input.productId === config.iapProducts.businessPassProductId ||
       input.productId === config.subscriptionProducts.businessMonthlyProductId ||
       input.productId === config.subscriptionProducts.businessAnnualProductId ||
-      input.productId.toLowerCase().includes('business')
+      normalizedProductId.includes('business') ||
+      normalizedProductId.includes('agency') ||
+      normalizedProductId.includes('enterprise') ||
+      normalizedProductId.includes('vip')
     ) {
       planGranted = 'BUSINESS';
       if (resolvedCycle === 'NONE') {
         resolvedCycle =
-          input.productId === config.iapProducts.businessPassProductId
+          input.productId === config.iapProducts.businessPassProductId || normalizedProductId.includes('lifetime')
             ? 'LIFETIME'
-            : input.productId === config.subscriptionProducts.businessAnnualProductId
+            : input.productId === config.subscriptionProducts.businessAnnualProductId ||
+                normalizedProductId.includes('annual') ||
+                normalizedProductId.includes('year')
               ? 'ANNUAL'
               : 'MONTHLY';
       }
       creditsGranted = 1000;
+    } else if (
+      input.productId === config.iapProducts.proLifetimeProductId ||
+      input.productId === config.subscriptionProducts.proMonthlyProductId ||
+      input.productId === config.subscriptionProducts.proAnnualProductId ||
+      normalizedProductId.includes('pro') ||
+      input.productType === 'SUBS'
+    ) {
+      // Any valid Play SUBS purchase unlocks Pro membership (with Annual/Monthly cycle inference)
+      // even if admin has not manually typed the SKU into monetization_config yet.
+      planGranted = 'PRO';
+      if (resolvedCycle === 'NONE') {
+        resolvedCycle =
+          input.productId === config.iapProducts.proLifetimeProductId || normalizedProductId.includes('lifetime')
+            ? 'LIFETIME'
+            : input.productId === config.subscriptionProducts.proAnnualProductId ||
+                normalizedProductId.includes('annual') ||
+                normalizedProductId.includes('year')
+              ? 'ANNUAL'
+              : 'MONTHLY';
+      }
+      creditsGranted = 250;
     } else {
       throw new UmeServiceError(
         400,
@@ -546,20 +503,13 @@ export class UmeMonetizationService {
       );
     }
 
-    const updatedWallet: UserWallet = {
-      ...wallet,
-      availableCredits: wallet.availableCredits + creditsGranted,
-      purchasedCredits: wallet.purchasedCredits + creditsGranted,
-      lifetimeEarnedCredits: wallet.lifetimeEarnedCredits + creditsGranted,
-      updatedAtMs: nowMs,
-    };
-
+    let subscriptionUpdate: UserSubscription | undefined;
     if (planGranted !== 'NONE') {
       const expiryMs =
         playCheck.expiryTimeMs && playCheck.expiryTimeMs > 0
           ? playCheck.expiryTimeMs
           : nowMs + inferCycleDurationMs(resolvedCycle);
-      subscription = {
+      subscriptionUpdate = {
         userId: auth.uid,
         planTier: planGranted,
         billingCycle: resolvedCycle,
@@ -570,7 +520,6 @@ export class UmeMonetizationService {
         lastVerifiedAtMs: nowMs,
         purchaseTokenHash: tokenHash,
       };
-      await this.store.saveSubscription(subscription);
     }
 
     // Only count verified payment USD in revenue_reports when verified via Google Play API
@@ -597,29 +546,23 @@ export class UmeMonetizationService {
       createdAtMs: nowMs,
     };
 
-    await Promise.all([
-      this.store.savePurchaseTransaction(purchase),
-      this.store.saveWallet(updatedWallet),
-      this.store.recordWalletTransaction({
-        txId: `wtx_${crypto.randomUUID()}`,
-        userId: auth.uid,
-        type: 'PURCHASE_CREDIT',
-        amountDelta: creditsGranted,
-        creditBucket: 'PURCHASED',
-        balanceAfter: updatedWallet.availableCredits,
-        source: `play_${input.productType.toLowerCase()}_${input.productId}`,
-        referenceId: purchase.txId,
-        createdAtMs: nowMs,
-      }),
-      incrementAllPeriodReports(this.store, nowMs, {
-        subscriptionPurchases: input.productType === 'SUBS' ? 1 : 0,
-        inAppPurchases: input.productType === 'INAPP' ? 1 : 0,
-        verifiedSubscriptionRevenueUsd: input.productType === 'SUBS' ? verifiedUsd : 0,
-        verifiedIapRevenueUsd: input.productType === 'INAPP' ? verifiedUsd : 0,
-      }),
-    ]);
+    const txResult = await this.store.recordPlayPurchaseTransaction({
+      userId: auth.uid,
+      tokenHash,
+      purchase,
+      subscriptionUpdate,
+      txId: `wtx_${crypto.randomUUID()}`,
+      nowMs,
+    });
 
-    return { purchase, wallet: updatedWallet, subscription };
+    await incrementAllPeriodReports(this.store, nowMs, {
+      subscriptionPurchases: input.productType === 'SUBS' ? 1 : 0,
+      inAppPurchases: input.productType === 'INAPP' ? 1 : 0,
+      verifiedSubscriptionRevenueUsd: input.productType === 'SUBS' ? verifiedUsd : 0,
+      verifiedIapRevenueUsd: input.productType === 'INAPP' ? verifiedUsd : 0,
+    });
+
+    return txResult;
   }
 
   async recordAdEvent(
@@ -684,7 +627,6 @@ export class UmeMonetizationService {
 
     const nowMs = Date.now();
     const config = await this.store.getConfig();
-    const wallet = await this.store.getOrCreateWallet(auth.uid);
     const rawSub = await this.store.getOrCreateSubscription(auth.uid);
     const sub = getEffectiveTierAndExpiry(rawSub, nowMs);
     if (sub.status !== rawSub.status || sub.planTier !== rawSub.planTier) {
@@ -692,85 +634,27 @@ export class UmeMonetizationService {
     }
 
     const keys = getPeriodKeys(nowMs);
-    const usage = await this.store.getDailyUsage(auth.uid, keys.dateKey);
-    const usedToday = usage?.generationsUsed ?? 0;
     const dailyLimit = getDailyLimitForTier(config, sub.planTier);
     const cost = parsed.data.creditCost;
 
-    if (usedToday >= dailyLimit) {
-      return {
-        allowed: false,
-        remainingToday: 0,
-        dailyLimit,
-        wallet,
-        planTier: sub.planTier,
-        reason: `Daily ${sub.planTier} limit (${dailyLimit}) reached. Upgrade your plan or retry tomorrow.`,
-      };
-    }
-
-    if (wallet.availableCredits < cost) {
-      return {
-        allowed: false,
-        remainingToday: Math.max(0, dailyLimit - usedToday),
-        dailyLimit,
-        wallet,
-        planTier: sub.planTier,
-        reason: `Insufficient credits (${wallet.availableCredits} available, ${cost} needed). Watch a rewarded ad or top up credits.`,
-      };
-    }
-
-    // Deduct rewardCredits first, then purchasedCredits
-    const rewardDebit = Math.min(wallet.rewardCredits, cost);
-    const purchasedDebit = cost - rewardDebit;
-    const updatedWallet: UserWallet = {
-      ...wallet,
-      availableCredits: wallet.availableCredits - cost,
-      rewardCredits: wallet.rewardCredits - rewardDebit,
-      purchasedCredits: wallet.purchasedCredits - purchasedDebit,
-      lifetimeSpentCredits: wallet.lifetimeSpentCredits + cost,
-      updatedAtMs: nowMs,
-    };
-
-    const creditBucket =
-      rewardDebit > 0 && purchasedDebit > 0
-        ? 'MIXED'
-        : rewardDebit > 0
-          ? 'REWARD'
-          : 'PURCHASED';
-
-    await Promise.all([
-      this.store.saveWallet(updatedWallet),
-      this.store.recordWalletTransaction({
-        txId: `wtx_${crypto.randomUUID()}`,
-        userId: auth.uid,
-        type: 'USAGE_DEBIT',
-        amountDelta: -cost,
-        creditBucket,
-        balanceAfter: updatedWallet.availableCredits,
-        source: parsed.data.featureType,
-        referenceId: `use_${keys.dateKey}_${usedToday + 1}`,
-        createdAtMs: nowMs,
-      }),
-      this.store.saveDailyUsage({
-        userId: auth.uid,
-        dateKey: keys.dateKey,
-        generationsUsed: usedToday + 1,
-        lastFeatureType: parsed.data.featureType,
-        updatedAtMs: nowMs,
-      }),
-      incrementAllPeriodReports(this.store, nowMs, {
-        aiCreditsConsumed: cost,
-      }),
-    ]);
-
-    return {
-      allowed: true,
-      remainingToday: Math.max(0, dailyLimit - (usedToday + 1)),
+    const usageResult = await this.store.consumeAiUsageTransaction({
+      userId: auth.uid,
+      featureType: parsed.data.featureType,
+      creditCost: cost,
+      dateKey: keys.dateKey,
       dailyLimit,
-      wallet: updatedWallet,
       planTier: sub.planTier,
-      reason: 'Approved',
-    };
+      txId: `wtx_${crypto.randomUUID()}`,
+      nowMs,
+    });
+
+    if (usageResult.allowed) {
+      await incrementAllPeriodReports(this.store, nowMs, {
+        aiCreditsConsumed: cost,
+      });
+    }
+
+    return usageResult;
   }
 
   async createAffiliateCampaign(
@@ -1104,9 +988,11 @@ export class UmeMonetizationService {
       throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid config');
     }
 
+    const existing = await this.store.getConfig();
     const updated: MonetizationConfig = {
       configId: 'global',
       ...parsed.data,
+      videoStudioCosts: parsed.data.videoStudioCosts ?? existing.videoStudioCosts,
       updatedAtMs: Date.now(),
       updatedByUid: adminAuth.uid,
     };

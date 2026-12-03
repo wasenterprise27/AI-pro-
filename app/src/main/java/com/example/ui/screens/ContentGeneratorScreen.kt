@@ -2,9 +2,7 @@ package com.example.ui.screens
 
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.animation.*
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -12,36 +10,35 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.admob.AdMobBanner
 import com.example.data.admob.AdMobInterstitialHelper
 import com.google.android.gms.ads.AdSize
-import com.example.data.auth.AuthManager
-import com.example.data.local.BrandKitEntity
-import com.example.data.remote.GeneratedContentPackage
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContentGeneratorScreen(viewModel: ContentViewModel) {
+fun ContentGeneratorScreen(
+    viewModel: ContentViewModel,
+    onNavigateToResults: () -> Unit = {}
+) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
     val isGenerating by viewModel.isGenerating.collectAsState()
     val generatedPkg by viewModel.generatedPackage.collectAsState()
+    val generationError by viewModel.generationError.collectAsState()
+    val canRetry by viewModel.canRetryGeneration.collectAsState()
     val activeBrandKit by viewModel.activeBrandKit.collectAsState()
+    val userPlanTier by viewModel.userPlanTier.collectAsState()
 
     var topicOrUrl by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf("CAPTION") } // CAPTION, PRODUCT_DESC, BLOG, EMAIL, AD_COPY, STORY
@@ -54,18 +51,17 @@ fun ContentGeneratorScreen(viewModel: ContentViewModel) {
     val prefs = remember { context.getSharedPreferences("content_gen_drafts", Context.MODE_PRIVATE) }
 
     LaunchedEffect(Unit) {
-        topicOrUrl = prefs.getString("saved_draft_topic", "") ?: ""
+        val savedTopic = prefs.getString("saved_draft_topic", "") ?: ""
+        if (savedTopic.isNotBlank() && topicOrUrl.isBlank()) {
+            topicOrUrl = savedTopic
+        }
     }
 
-    val userPlanTier by viewModel.userPlanTier.collectAsState()
-    var previousPkg by remember { mutableStateOf<GeneratedContentPackage?>(null) }
-
-    // Interstitial monetization trigger on generation completion for Free tier
-    LaunchedEffect(generatedPkg) {
-        if (generatedPkg != null && generatedPkg != previousPkg) {
-            previousPkg = generatedPkg
-            // Show interstitial ad for free tier monetization
+    // Automatically navigate to the Content Results screen whenever real Gemini generation succeeds
+    LaunchedEffect(viewModel) {
+        viewModel.navigateToResultsEvent.collect {
             AdMobInterstitialHelper.showAdIfFreeTier(context, userPlanTier)
+            onNavigateToResults()
         }
     }
 
@@ -117,7 +113,10 @@ fun ContentGeneratorScreen(viewModel: ContentViewModel) {
                 items(contentTypes) { (typeKey, typeLabel) ->
                     FilterChip(
                         selected = selectedType == typeKey,
-                        onClick = { selectedType = typeKey },
+                        onClick = {
+                            selectedType = typeKey
+                            viewModel.clearGenerationError()
+                        },
                         label = { Text(typeLabel) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = IndigoPrimary,
@@ -160,8 +159,12 @@ fun ContentGeneratorScreen(viewModel: ContentViewModel) {
 
                     OutlinedTextField(
                         value = topicOrUrl,
-                        onValueChange = { topicOrUrl = it },
+                        onValueChange = {
+                            topicOrUrl = it
+                            if (!generationError.isNullOrBlank()) viewModel.clearGenerationError()
+                        },
                         placeholder = { Text("e.g. Wireless noise-canceling headphones review or Amazon product link...") },
+                        isError = !generationError.isNullOrBlank() && topicOrUrl.trim().length < 2,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(100.dp)
@@ -175,7 +178,10 @@ fun ContentGeneratorScreen(viewModel: ContentViewModel) {
                         items(platforms) { platform ->
                             FilterChip(
                                 selected = selectedPlatform == platform,
-                                onClick = { selectedPlatform = platform },
+                                onClick = {
+                                    selectedPlatform = platform
+                                    viewModel.clearGenerationError()
+                                },
                                 label = { Text(platform, fontSize = 12.sp) },
                                 modifier = Modifier.testTag("chip_platform_$platform")
                             )
@@ -188,7 +194,10 @@ fun ContentGeneratorScreen(viewModel: ContentViewModel) {
                         items(tones) { tone ->
                             FilterChip(
                                 selected = selectedTone == tone,
-                                onClick = { selectedTone = tone },
+                                onClick = {
+                                    selectedTone = tone
+                                    viewModel.clearGenerationError()
+                                },
                                 label = { Text(tone, fontSize = 12.sp) },
                                 modifier = Modifier.testTag("chip_tone_$tone")
                             )
@@ -292,17 +301,13 @@ fun ContentGeneratorScreen(viewModel: ContentViewModel) {
 
                     Button(
                         onClick = {
-                            if (topicOrUrl.isBlank()) {
-                                Toast.makeText(context, "Please enter a topic or link first", Toast.LENGTH_SHORT).show()
-                            } else {
-                                viewModel.generateContent(
-                                    topicOrUrl = topicOrUrl,
-                                    platform = selectedPlatform,
-                                    tone = selectedTone,
-                                    contentType = selectedType,
-                                    useBrandKit = applyBrandKit
-                                )
-                            }
+                            viewModel.generateContent(
+                                topicOrUrl = topicOrUrl,
+                                platform = selectedPlatform,
+                                tone = selectedTone,
+                                contentType = selectedType,
+                                useBrandKit = applyBrandKit
+                            )
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -326,159 +331,102 @@ fun ContentGeneratorScreen(viewModel: ContentViewModel) {
                             Text("Generate Content Package", fontWeight = FontWeight.Bold)
                         }
                     }
+
+                    if (!generationError.isNullOrBlank()) {
+                        Surface(
+                            color = RoseError.copy(alpha = 0.09f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, RoseError.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("generation_error_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = RoseError,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = generationError.orEmpty(),
+                                        color = RoyalBlueDeep,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (canRetry && !isGenerating) {
+                                    Button(
+                                        onClick = { viewModel.retryLastGeneration() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                            .testTag("retry_generation_button")
+                                    ) {
+                                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Retry Generation", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Generated Results View
+        // Quick shortcut back to persisted results when returning from Content Results screen
         generatedPkg?.let { pkg ->
             item {
                 Card(
-                    modifier = Modifier.fillMaxWidth().testTag("generated_results_card"),
-                    colors = CardDefaults.cardColors(containerColor = DarkSlateSurface),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("last_generated_summary_card"),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, IndigoPrimary.copy(alpha = 0.25f)),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Surface(
-                                    color = EmeraldSuccess.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = "Viral Score: ${pkg.viralScore}/100",
-                                        color = EmeraldSuccess,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                                Surface(
-                                    color = IndigoPrimary.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = pkg.platform,
-                                        color = IndigoPrimaryLight,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-
-                            IconButton(
-                                onClick = {
-                                    val textToCopy = "${pkg.hooks.firstOrNull() ?: ""}\n\n${pkg.captionsAndBody}\n\n${pkg.cta}\n\n${pkg.hashtags.joinToString(" ")}"
-                                    clipboardManager.setText(AnnotatedString(textToCopy))
-                                    Toast.makeText(context, "Full package copied to clipboard!", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.testTag("copy_package_button")
-                            ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = Color.White)
-                            }
-                        }
-
-                        // Hooks Section
-                        Text("🔥 Viral Pattern-Interrupt Hooks", fontWeight = FontWeight.Bold, color = CyanAccentLight, fontSize = 14.sp)
-                        pkg.hooks.forEachIndexed { idx, hook ->
-                            Surface(
-                                color = DarkSlateBg,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "${idx + 1}. $hook",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                        }
-
-                        // Caption Body
-                        Text("📝 Formatted Caption & Body", fontWeight = FontWeight.Bold, color = IndigoPrimaryLight, fontSize = 14.sp)
-                        Surface(
-                            color = DarkSlateBg,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = pkg.captionsAndBody,
-                                color = TextPrimaryDark,
+                                text = "Last Generated (${pkg.platform})",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = IndigoPrimary
+                            )
+                            Text(
+                                text = pkg.title,
                                 fontSize = 13.sp,
-                                modifier = Modifier.padding(12.dp)
+                                fontWeight = FontWeight.SemiBold,
+                                color = RoyalBlueDeep,
+                                maxLines = 1
                             )
                         }
-
-                        // CTA Section
-                        Text("🎯 Call to Action (CTA)", fontWeight = FontWeight.Bold, color = PurpleAccentLight, fontSize = 14.sp)
-                        Surface(
-                            color = DarkSlateBg,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onNavigateToResults,
+                            colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(44.dp)
+                                .testTag("open_last_results_button")
                         ) {
-                            Text(
-                                text = pkg.cta,
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-
-                        // Hashtags
-                        Text("# Hashtags & Keywords", fontWeight = FontWeight.Bold, color = TextSecondaryDark, fontSize = 13.sp)
-                        Text(
-                            text = pkg.hashtags.joinToString(" "),
-                            color = CyanAccentLight,
-                            fontSize = 12.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        // Action buttons
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    viewModel.savePackageToHistory(pkg)
-                                    Toast.makeText(context, "Saved to Content History!", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("save_to_history_button"),
-                                colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Default.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Save Draft")
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    viewModel.scheduleNewPost(pkg.title, pkg.platform, "${pkg.captionsAndBody}\n\n${pkg.hashtags.joinToString(" ")}", System.currentTimeMillis() + 86400000)
-                                    Toast.makeText(context, "Scheduled for tomorrow on ${pkg.platform}!", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("schedule_post_button"),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Schedule")
-                            }
+                            Text("View Results", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

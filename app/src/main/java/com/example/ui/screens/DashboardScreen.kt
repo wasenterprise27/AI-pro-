@@ -81,8 +81,8 @@ fun DashboardScreen(
     ) {
         listOf(
             QuickToolSpec(
-                title = "AI Video Generator",
-                subtitle = "15s, 30s & 60s Reels",
+                title = "AI Video Studio",
+                subtitle = "Generator, Director & Editor",
                 icon = Icons.Default.Videocam,
                 gradient = listOf(VibrantPurple, ElectricBlue),
                 tag = "quick_tool_video",
@@ -119,6 +119,14 @@ fun DashboardScreen(
                 gradient = listOf(RoyalBlueDeep, VibrantPurple, ElectricBlue),
                 tag = "quick_tool_auditor",
                 onClick = onOpenViralAuditor
+            ),
+            QuickToolSpec(
+                title = "Music Hub & Artist Studio",
+                subtitle = "Upload, Stream & Earn Dual Royalties",
+                icon = Icons.Default.MusicNote,
+                gradient = listOf(VibrantPurple, GoldAccentDeep),
+                tag = "quick_tool_music",
+                onClick = { onNavigateToSection(12) }
             )
         )
     }
@@ -395,6 +403,7 @@ fun DashboardScreen(
                     }
 
                     QuickToolWideGradientCard(spec = quickTools[4])
+                    QuickToolWideGradientCard(spec = quickTools[5])
                 }
             }
 
@@ -440,7 +449,7 @@ fun DashboardScreen(
     if (showAllToolsSheet) {
         val allStudios = remember(onNavigateToSection, onOpenGoogleTools, onOpenViralAuditor, onOpenTeleprompter, onOpenPremium, onOpenSettings) {
             listOf(
-                StudioDirectoryEntry("AI Video Generator", "Create 15s, 30s & 60s video scripts & AI scenes", Icons.Default.Videocam, VibrantPurple) {
+                StudioDirectoryEntry("AI Video Studio", "AI Video Generator, Director, Voiceover & Media3 Editor", Icons.Default.Videocam, VibrantPurple) {
                     showAllToolsSheet = false
                     onNavigateToSection(2)
                 },
@@ -471,6 +480,10 @@ fun DashboardScreen(
                 StudioDirectoryEntry("Content Calendar", "Schedule & organize multi-platform posts", Icons.Default.CalendarMonth, RoyalBluePrimary) {
                     showAllToolsSheet = false
                     onNavigateToSection(4)
+                },
+                StudioDirectoryEntry("Music Hub & Artist Studio", "Discover tracks, upload music & dual monetization", Icons.Default.MusicNote, VibrantPurple) {
+                    showAllToolsSheet = false
+                    onNavigateToSection(12)
                 },
                 StudioDirectoryEntry("Premium & Monetization", "Plans, wallet, credits & affiliate earnings", Icons.Default.WorkspacePremium, GoldAccentDeep) {
                     showAllToolsSheet = false

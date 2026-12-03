@@ -76,7 +76,7 @@ class UmeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshAll(context: Context = getApplication()) {
+    fun refreshAll(context: Context = getApplication(), preserveStatusMessage: Boolean = false) {
         viewModelScope.launch {
             _isLoading.value = true
             when (val stateRes = UmeBackendRepository.fetchUserState()) {
@@ -91,14 +91,37 @@ class UmeViewModel(application: Application) : AndroidViewModel(application) {
                     _isAdmin.value = data.isAdmin
                     _dailyUsed.value = data.dailyUsed
                     _dailyLimit.value = data.dailyLimit
+                    if (!preserveStatusMessage) {
+                        _statusMessage.value = null
+                    }
+
+                    AuthManager.applyServerMonetizationSnapshot(
+                        availableCredits = data.wallet.availableCredits,
+                        planTier = data.subscription.planTier.displayName
+                    )
 
                     UmeAdMobController.applyConfigToAdMobManager(data.config)
                     UmeAdMobController.preloadRewardedAd(context, data.config)
                     UmeAdMobController.preloadInterstitial(context, data.config, data.subscription.planTier)
                     UmeBillingService.updateConfigAndRefresh(context, data.config)
+                    if (UmeBillingService.isPlayReady.value && data.subscription.planTier == UmePlanTier.FREE) {
+                        UmeBillingService.restoreAndSyncPurchases(silent = true)
+                    }
 
                     if (data.isAdmin) {
                         loadAdminOverview()
+                    }
+
+                    when (val dashRes = UmeBackendRepository.fetchRevenueDashboard(_selectedPeriod.value)) {
+                        is UmeApiResult.Success -> _dashboard.value = dashRes.data
+                        is UmeApiResult.Error -> {
+                            _dashboard.value = _dashboard.value.copy(isConnectedToCloud = false)
+                        }
+                    }
+
+                    when (val affRes = UmeBackendRepository.listAffiliateCampaigns()) {
+                        is UmeApiResult.Success -> _affiliateCampaigns.value = affRes.data
+                        is UmeApiResult.Error -> Unit
                     }
                 }
                 is UmeApiResult.Error -> {
@@ -111,36 +134,36 @@ class UmeViewModel(application: Application) : AndroidViewModel(application) {
                         userId = user?.uid ?: "",
                         planTier = UmePlanTier.fromString(user?.planTier)
                     )
+                    _dashboard.value = _dashboard.value.copy(isConnectedToCloud = false)
                     _statusMessage.value = stateRes.message
                     UmeAdMobController.preloadRewardedAd(context, _config.value)
                 }
-            }
-
-            when (val dashRes = UmeBackendRepository.fetchRevenueDashboard(_selectedPeriod.value)) {
-                is UmeApiResult.Success -> _dashboard.value = dashRes.data
-                is UmeApiResult.Error -> Unit
-            }
-
-            when (val affRes = UmeBackendRepository.listAffiliateCampaigns()) {
-                is UmeApiResult.Success -> _affiliateCampaigns.value = affRes.data
-                is UmeApiResult.Error -> Unit
             }
 
             _isLoading.value = false
         }
     }
 
-    fun watchVerifiedRewardedAd(activity: Activity) {
+    fun watchVerifiedRewardedAd(
+        activity: Activity,
+        onFeedback: ((Boolean, String) -> Unit)? = null
+    ) {
         UmeAdMobController.showVerifiedRewardedAd(
             activity = activity,
             config = _config.value,
             onSuccess = { updatedWallet, amount ->
                 _wallet.value = updatedWallet
-                _statusMessage.value = "Verified +$amount reward credits added to wallet."
-                refreshAll(activity)
+                AuthManager.applyServerMonetizationSnapshot(
+                    availableCredits = updatedWallet.availableCredits
+                )
+                val msg = "Verified +$amount reward credits added to wallet."
+                _statusMessage.value = msg
+                onFeedback?.invoke(true, msg)
+                refreshAll(activity, preserveStatusMessage = true)
             },
             onFailure = { errorMsg ->
                 _statusMessage.value = errorMsg
+                onFeedback?.invoke(false, errorMsg)
             }
         )
     }

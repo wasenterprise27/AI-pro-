@@ -5,6 +5,17 @@ export type BillingCycle = 'NONE' | 'MONTHLY' | 'ANNUAL' | 'LIFETIME';
 export type SubscriptionStatus = 'ACTIVE' | 'EXPIRED' | 'CANCELLED' | 'PENDING';
 export type ReportPeriodType = 'DAILY' | 'WEEKLY' | 'MONTHLY';
 
+export class UmeServiceError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    public readonly code: string,
+    message: string
+  ) {
+    super(message);
+    this.name = 'UmeServiceError';
+  }
+}
+
 export interface UmeAuthContext {
   uid: string;
   email?: string;
@@ -25,7 +36,15 @@ export interface UserWallet {
 export interface WalletTransaction {
   txId: string;
   userId: string;
-  type: 'REWARD_CREDIT' | 'PURCHASE_CREDIT' | 'USAGE_DEBIT' | 'ADMIN_ADJUSTMENT' | 'PLAN_BONUS';
+  type:
+    | 'REWARD_CREDIT'
+    | 'PURCHASE_CREDIT'
+    | 'USAGE_DEBIT'
+    | 'ADMIN_ADJUSTMENT'
+    | 'PLAN_BONUS'
+    | 'CREDIT_RESERVATION'
+    | 'CREDIT_SETTLEMENT'
+    | 'CREDIT_REFUND';
   amountDelta: number;
   creditBucket: 'REWARD' | 'PURCHASED' | 'MIXED';
   balanceAfter: number;
@@ -125,6 +144,36 @@ export interface IapProductConfig {
   businessPassProductId: string;
 }
 
+export interface VideoStudioCostsConfig {
+  textToVideoCredits: number;
+  imageToVideoCredits: number;
+  scriptToVideoCredits: number;
+  productToVideoCredits: number;
+  advertisementToVideoCredits: number;
+  storyToVideoCredits: number;
+  storyboardDirectorCredits: number;
+  voiceoverSynthesisCredits: number;
+  projectExportCredits: number;
+  freeDailyVideoLimit: number;
+  proDailyVideoLimit: number;
+  businessDailyVideoLimit: number;
+}
+
+export const DefaultVideoStudioCosts: VideoStudioCostsConfig = {
+  textToVideoCredits: 10,
+  imageToVideoCredits: 12,
+  scriptToVideoCredits: 12,
+  productToVideoCredits: 12,
+  advertisementToVideoCredits: 15,
+  storyToVideoCredits: 12,
+  storyboardDirectorCredits: 3,
+  voiceoverSynthesisCredits: 2,
+  projectExportCredits: 0,
+  freeDailyVideoLimit: 2,
+  proDailyVideoLimit: 30,
+  businessDailyVideoLimit: 200,
+};
+
 export interface MonetizationConfig {
   configId: string;
   monetizationEnabled: boolean;
@@ -146,6 +195,7 @@ export interface MonetizationConfig {
   subscriptionProducts: SubscriptionProductConfig;
   iapProducts: IapProductConfig;
   amazonAffiliateTag: string;
+  videoStudioCosts: VideoStudioCostsConfig;
   updatedAtMs: number;
   updatedByUid: string;
 }
@@ -179,6 +229,22 @@ export interface AdminUserRecord {
   email: string;
   role: string;
   grantedAtMs: number;
+}
+
+export interface VideoCreditReservation {
+  reservationId: string;
+  userId: string;
+  jobId: string;
+  idempotencyKey: string;
+  featureType: string;
+  dateKey: string;
+  creditCost: number;
+  rewardDeducted: number;
+  purchasedDeducted: number;
+  status: 'RESERVED' | 'SETTLED' | 'REFUNDED';
+  reason: string;
+  createdAtMs: number;
+  resolvedAtMs: number;
 }
 
 export const DefaultMonetizationConfig: MonetizationConfig = {
@@ -215,6 +281,7 @@ export const DefaultMonetizationConfig: MonetizationConfig = {
     businessPassProductId: 'business_creator_pass',
   },
   amazonAffiliateTag: '',
+  videoStudioCosts: { ...DefaultVideoStudioCosts },
   updatedAtMs: 0,
   updatedByUid: 'system',
 };
@@ -240,7 +307,7 @@ export const VerifyPlayPurchaseSchema = z.object({
   purchaseToken: z.string().min(8).max(512),
   orderId: z.string().max(128).optional().default(''),
   packageName: z.string().min(3).max(128),
-  reportedAmountUsd: z.number().min(0).max(5000).optional().default(0),
+  reportedAmountUsd: z.number().min(0).max(10_000_000).optional().default(0),
   currencyCode: z.string().min(3).max(8).optional().default('USD'),
 });
 
@@ -303,6 +370,22 @@ export const UpdateMonetizationConfigSchema = z.object({
     businessPassProductId: z.string().max(120),
   }),
   amazonAffiliateTag: z.string().max(64),
+  videoStudioCosts: z
+    .object({
+      textToVideoCredits: z.number().int().min(1).max(200),
+      imageToVideoCredits: z.number().int().min(1).max(200),
+      scriptToVideoCredits: z.number().int().min(1).max(200),
+      productToVideoCredits: z.number().int().min(1).max(200),
+      advertisementToVideoCredits: z.number().int().min(1).max(200),
+      storyToVideoCredits: z.number().int().min(1).max(200),
+      storyboardDirectorCredits: z.number().int().min(0).max(50),
+      voiceoverSynthesisCredits: z.number().int().min(0).max(50),
+      projectExportCredits: z.number().int().min(0).max(50),
+      freeDailyVideoLimit: z.number().int().min(0).max(100),
+      proDailyVideoLimit: z.number().int().min(1).max(1000),
+      businessDailyVideoLimit: z.number().int().min(1).max(5000),
+    })
+    .optional(),
 });
 
 export const AdminAdjustUserSchema = z.object({

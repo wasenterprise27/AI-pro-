@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.auth.AuthManager
@@ -9,6 +10,7 @@ import com.example.data.firebase.FirebaseSyncStatus
 import com.example.data.local.*
 import com.example.data.models.*
 import com.example.data.remote.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -24,7 +26,7 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeBrandKit: StateFlow<BrandKitEntity?> = dao.getActiveBrandKit()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
@@ -32,8 +34,51 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
     private val _generatedPackage = MutableStateFlow<GeneratedContentPackage?>(null)
     val generatedPackage: StateFlow<GeneratedContentPackage?> = _generatedPackage.asStateFlow()
 
-    private val _userPlanTier = MutableStateFlow("Pro") // Free, Pro, Business
+    private val _generationError = MutableStateFlow<String?>(null)
+    val generationError: StateFlow<String?> = _generationError.asStateFlow()
+
+    private val _canRetryGeneration = MutableStateFlow(false)
+    val canRetryGeneration: StateFlow<Boolean> = _canRetryGeneration.asStateFlow()
+
+    private val _navigateToResultsEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val navigateToResultsEvent: SharedFlow<Unit> = _navigateToResultsEvent.asSharedFlow()
+
+    private val _userPlanTier = MutableStateFlow(AuthManager.currentUser.value?.planTier ?: "Free") // Free, Pro, Business
     val userPlanTier: StateFlow<String> = _userPlanTier.asStateFlow()
+
+    internal data class SocialContentRequest(
+        val topicOrUrl: String,
+        val platform: String,
+        val tone: String,
+        val contentType: String,
+        val useBrandKit: Boolean
+    )
+
+    private var lastSocialRequest: SocialContentRequest? = null
+
+    internal var socialContentGenerator: suspend (
+        topicOrUrl: String,
+        platform: String,
+        tone: String,
+        contentType: String,
+        brandKit: BrandKitEntity?
+    ) -> SocialGenerationResult = { topicOrUrl, platform, tone, contentType, brandKit ->
+        GeminiRepository.generateSocialContentPackage(
+            topicOrUrl = topicOrUrl,
+            platform = platform,
+            tone = tone,
+            contentType = contentType,
+            brandKit = brandKit
+        )
+    }
+
+    internal var availableCreditsProvider: () -> Int? = {
+        AuthManager.currentUser.value?.aiCredits
+    }
+
+    internal var creditSyncOnSuccess: (Int) -> Unit = { serverCredits ->
+        AuthManager.recordVerifiedGeneration(serverAvailableCredits = serverCredits)
+    }
 
     // AI Video Prompt-to-Video State (30s+ Duration Engine)
     private val _isGeneratingVideo = MutableStateFlow(false)
@@ -101,33 +146,42 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
         // Initial load for Adobe Creative Cloud Assets & Libraries
         fetchAdobeCcLibrariesAndAssets()
 
+        // Keep active plan tier synchronized with authenticated user profile
+        viewModelScope.launch {
+            AuthManager.currentUser.collect { user ->
+                if (user != null && user.planTier.isNotBlank()) {
+                    _userPlanTier.value = user.planTier
+                }
+            }
+        }
+
         // Ensure default brand kit exists if none present
         viewModelScope.launch {
             val currentKit = dao.getActiveBrandKit().firstOrNull()
             if (currentKit == null) {
-                dao.insertBrandKit(
-                    BrandKitEntity(
-                        brandName = "Infinity AI",
-                        tagline = "Create Viral Content in Seconds",
-                        primaryColorHex = "#6366F1",
-                        secondaryColorHex = "#06B6D4",
-                        accentColorHex = "#EC4899",
-                        backgroundColorHex = "#0F172A",
-                        primaryFont = "Inter / Modern Sans",
-                        secondaryFont = "JetBrains Mono / Code Display",
-                        logoType = "MONOGRAM",
-                        logoPlaceholderText = "⚡ INF",
-                        logoIconName = "Bolt",
-                        voiceTone = "Viral & High-Energy",
-                        targetAudience = "Creators, Marketers & E-Commerce Brands",
-                        defaultHashtags = "#InfinityAI #ViralContent #CreatorEconomy #MarketingPro",
-                        brandKeywords = "Innovation, Speed, High Retention, Scalable Growth",
-                        ctaTemplate = "Tap the link in bio to supercharge your reach today! 🚀"
-                    )
-                )
+                dao.insertBrandKit(createDefaultBrandKit())
             }
         }
     }
+
+    private fun createDefaultBrandKit(): BrandKitEntity = BrandKitEntity(
+        brandName = "Infinity AI",
+        tagline = "Create Viral Content in Seconds",
+        primaryColorHex = "#6366F1",
+        secondaryColorHex = "#06B6D4",
+        accentColorHex = "#EC4899",
+        backgroundColorHex = "#0F172A",
+        primaryFont = "Inter / Modern Sans",
+        secondaryFont = "JetBrains Mono / Code Display",
+        logoType = "MONOGRAM",
+        logoPlaceholderText = "⚡ INF",
+        logoIconName = "Bolt",
+        voiceTone = "Viral & High-Energy",
+        targetAudience = "Creators, Marketers & E-Commerce Brands",
+        defaultHashtags = "#InfinityAI #ViralContent #CreatorEconomy #MarketingPro",
+        brandKeywords = "Innovation, Speed, High Retention, Scalable Growth",
+        ctaTemplate = "Tap the link in bio to supercharge your reach today! 🚀"
+    )
 
     fun fetchAdobeCcLibrariesAndAssets(
         libraryId: String? = null,
@@ -172,26 +226,188 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun validateSocialContentInput(
+        topicOrUrl: String,
+        contentType: String,
+        platform: String,
+        tone: String
+    ): String? = Companion.validateSocialContentInput(
+        topicOrUrl = topicOrUrl,
+        contentType = contentType,
+        platform = platform,
+        tone = tone
+    )
+
+    fun clearGenerationError() {
+        _generationError.value = null
+        _canRetryGeneration.value = false
+    }
+
+    fun updateGeneratedPackage(updated: GeneratedContentPackage) {
+        _generatedPackage.value = updated
+    }
+
+    fun retryLastGeneration() {
+        val req = lastSocialRequest
+        if (req == null) {
+            _generationError.value = "Please enter a topic and tap Generate Content Package first."
+            _canRetryGeneration.value = false
+            return
+        }
+        generateContent(
+            topicOrUrl = req.topicOrUrl,
+            platform = req.platform,
+            tone = req.tone,
+            contentType = req.contentType,
+            useBrandKit = req.useBrandKit,
+            navigateOnSuccess = true
+        )
+    }
+
+    fun regenerateContent() {
+        val req = lastSocialRequest
+        val currentPkg = _generatedPackage.value
+        val fallbackReq = if (req == null && currentPkg != null) {
+            SocialContentRequest(
+                topicOrUrl = currentPkg.title,
+                platform = currentPkg.platform,
+                tone = activeBrandKit.value?.voiceTone ?: "Professional",
+                contentType = currentPkg.contentType,
+                useBrandKit = true
+            )
+        } else {
+            req
+        }
+        if (fallbackReq == null) {
+            _generationError.value = "No previous request to regenerate."
+            _canRetryGeneration.value = false
+            return
+        }
+        generateContent(
+            topicOrUrl = fallbackReq.topicOrUrl,
+            platform = fallbackReq.platform,
+            tone = fallbackReq.tone,
+            contentType = fallbackReq.contentType,
+            useBrandKit = fallbackReq.useBrandKit,
+            navigateOnSuccess = false
+        )
+    }
+
     fun generateContent(
         topicOrUrl: String,
         platform: String,
         tone: String,
         contentType: String,
-        useBrandKit: Boolean = true
+        useBrandKit: Boolean = true,
+        navigateOnSuccess: Boolean = true
     ) {
+        if (_isGenerating.value) {
+            return
+        }
+
+        val validationError = validateSocialContentInput(
+            topicOrUrl = topicOrUrl,
+            contentType = contentType,
+            platform = platform,
+            tone = tone
+        )
+        if (validationError != null) {
+            _generationError.value = validationError
+            _canRetryGeneration.value = false
+            return
+        }
+
+        val availableCredits = availableCreditsProvider()
+        if (availableCredits != null && availableCredits < 1) {
+            _generationError.value =
+                "Insufficient AI credits ($availableCredits available). Watch a rewarded ad or upgrade your plan to continue."
+            _canRetryGeneration.value = false
+            return
+        }
+
+        val cleanRequest = SocialContentRequest(
+            topicOrUrl = topicOrUrl.trim(),
+            platform = platform.trim(),
+            tone = tone.trim(),
+            contentType = contentType.trim(),
+            useBrandKit = useBrandKit
+        )
+        lastSocialRequest = cleanRequest
+
+        _isGenerating.value = true
+        _generationError.value = null
+        _canRetryGeneration.value = false
+
         viewModelScope.launch {
-            _isGenerating.value = true
-            val brandKit = if (useBrandKit) activeBrandKit.value else null
-            val pkg = GeminiRepository.generateSocialContent(
-                topicOrUrl = topicOrUrl,
-                platform = platform,
-                tone = tone,
-                contentType = contentType,
-                brandKit = brandKit
-            )
-            _generatedPackage.value = pkg
-            _isGenerating.value = false
-            AuthManager.recordGeneration()
+            try {
+                val brandKit = if (cleanRequest.useBrandKit) {
+                    activeBrandKit.value ?: createDefaultBrandKit()
+                } else {
+                    null
+                }
+                when (
+                    val result = socialContentGenerator(
+                        cleanRequest.topicOrUrl,
+                        cleanRequest.platform,
+                        cleanRequest.tone,
+                        cleanRequest.contentType,
+                        brandKit
+                    )
+                ) {
+                    is SocialGenerationResult.Success -> {
+                        _generatedPackage.value = result.pkg
+                        creditSyncOnSuccess(result.remainingCredits)
+                        _generationError.value = null
+                        _canRetryGeneration.value = false
+                        if (navigateOnSuccess) {
+                            _navigateToResultsEvent.tryEmit(Unit)
+                        }
+                    }
+                    is SocialGenerationResult.Error -> {
+                        Log.e(TAG_VM, "Content generation failed: ${result.technicalDetails}")
+                        _generationError.value = result.userMessage
+                        _canRetryGeneration.value = result.retryable
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG_VM, "Unexpected error during content generation", e)
+                _generationError.value = e.message ?: "Unable to generate content right now. Please retry."
+                _canRetryGeneration.value = true
+            } finally {
+                _isGenerating.value = false
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG_VM = "ContentViewModel"
+        private val VALID_CONTENT_TYPES = setOf("CAPTION", "PRODUCT_DESC", "BLOG", "EMAIL", "AD_COPY", "STORY")
+
+        fun validateSocialContentInput(
+            topicOrUrl: String,
+            contentType: String,
+            platform: String,
+            tone: String
+        ): String? {
+            val cleanTopic = topicOrUrl.trim()
+            if (cleanTopic.isEmpty()) {
+                return "Please enter a topic or product URL first."
+            }
+            if (cleanTopic.length < 2) {
+                return "Topic or product URL must be at least 2 characters."
+            }
+            if (contentType.trim() !in VALID_CONTENT_TYPES) {
+                return "Please select a valid content type."
+            }
+            if (platform.trim().isEmpty()) {
+                return "Please select a target platform."
+            }
+            if (tone.trim().isEmpty()) {
+                return "Please select a brand tone."
+            }
+            return null
         }
     }
 
@@ -201,18 +417,30 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
         durationSeconds: Int,
         useBrandKit: Boolean = true
     ) {
+        if (_isGenerating.value) return
+        _isGenerating.value = true
+        _generationError.value = null
+        _canRetryGeneration.value = false
         viewModelScope.launch {
-            _isGenerating.value = true
-            val brandKit = if (useBrandKit) activeBrandKit.value else null
-            val pkg = GeminiRepository.generateVideoScript(
-                topic = topic,
-                platform = platform,
-                durationSeconds = durationSeconds,
-                brandKit = brandKit
-            )
-            _generatedPackage.value = pkg
-            _isGenerating.value = false
-            AuthManager.recordGeneration()
+            try {
+                val brandKit = if (useBrandKit) activeBrandKit.value else null
+                val pkg = GeminiRepository.generateVideoScript(
+                    topic = topic,
+                    platform = platform,
+                    durationSeconds = durationSeconds,
+                    brandKit = brandKit
+                )
+                _generatedPackage.value = pkg
+                AuthManager.recordVerifiedGeneration()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG_VM, "Video script generation failed", e)
+                _generationError.value = e.message ?: "Unable to generate video script."
+                _canRetryGeneration.value = true
+            } finally {
+                _isGenerating.value = false
+            }
         }
     }
 
@@ -223,9 +451,16 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
         _assistantChat.value = currentList
 
         viewModelScope.launch {
-            val response = GeminiRepository.chatWithAiAssistant(userMsg, currentList)
+            val reply = try {
+                GeminiRepository.chatWithAiAssistant(userMsg, currentList)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG_VM, "AI Assistant request failed", e)
+                "⚠️ AI Assistant unavailable: ${e.message ?: "Please verify connection and retry."}"
+            }
             val updatedList = _assistantChat.value.toMutableList()
-            updatedList.add("model" to response)
+            updatedList.add("model" to reply)
             _assistantChat.value = updatedList
         }
     }
@@ -395,6 +630,8 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
                         scriptJson = sceneSummary
                     )
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _videoGenStage.value = "Error generating video: ${e.message}"
             } finally {

@@ -20,8 +20,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.monetization.*
+import com.example.music.MusicViewModel
+import com.example.ui.screens.music.MusicAdminSection
 import com.example.ui.theme.*
+import com.example.videostudio.VideoStudioViewModel
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -83,6 +87,7 @@ fun UmeHubScreen(
                 is UmeBillingEvent.Error -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
                 }
+                is UmeBillingEvent.MusicPurchaseReady -> Unit
             }
         }
     }
@@ -256,6 +261,14 @@ fun UmeHubScreen(
                     }
                 )
                 4 -> if (isAdmin) {
+                    val vsViewModel: VideoStudioViewModel = viewModel()
+                    val vsAdminDashboard by vsViewModel.adminDashboard.collectAsState()
+                    val musicViewModel: MusicViewModel = viewModel()
+                    val musicAdminState by musicViewModel.adminState.collectAsState()
+                    val musicBusy by musicViewModel.isBusy.collectAsState()
+                    LaunchedEffect(isAdmin) {
+                        musicViewModel.refreshAdminOverview(silent = true)
+                    }
                     UmeAdminTab(
                         overview = adminOverview,
                         currentConfig = config,
@@ -266,6 +279,42 @@ fun UmeHubScreen(
                         },
                         onRecordCommission = { cid, usd, ref ->
                             umeViewModel.adminRecordVerifiedAffiliateCommission(cid, usd, ref)
+                        },
+                        videoAdminDashboard = vsAdminDashboard,
+                        onRefreshVideoAdmin = { vsViewModel.loadAdminDashboard() },
+                        onSaveVideoProvider = { pId, type, name, en, model, ep, prio, key, proj, loc ->
+                            vsViewModel.adminSaveProvider(pId, type, name, en, model, ep, prio, key, proj, loc)
+                        },
+                        onResolveVideoJob = { jobId, action, reason ->
+                            vsViewModel.adminResolveJob(jobId, action, reason)
+                        },
+                        onResolveVideoReport = { repId, status, notes ->
+                            vsViewModel.adminResolveReport(repId, status, notes)
+                        },
+                        musicAdminSectionContent = {
+                            MusicAdminSection(
+                                adminState = musicAdminState,
+                                isBusy = musicBusy,
+                                onRefresh = { musicViewModel.refreshAdminOverview() },
+                                onReviewArtist = { appId, artId, act, notes ->
+                                    musicViewModel.adminReviewArtist(appId, artId, act, notes)
+                                },
+                                onModerateTrack = { tId, status, notes ->
+                                    musicViewModel.adminModerateTrack(tId, status, notes)
+                                },
+                                onSaveGenre = { name, active -> musicViewModel.adminSaveGenre(name, active) },
+                                onUpdateRoyaltySettings = { settings -> musicViewModel.adminUpdateRoyaltySettings(settings) },
+                                onDistributeAdPool = { period, usd -> musicViewModel.adminDistributeAdPool(period, usd) },
+                                onReversePurchase = { txId, status, reason ->
+                                    musicViewModel.adminReversePurchase(txId, status, reason)
+                                },
+                                onProcessWithdrawal = { wId, act, ref, conf, notes ->
+                                    musicViewModel.adminProcessWithdrawal(wId, act, ref, conf, notes)
+                                },
+                                onResolveReport = { rId, status, notes ->
+                                    musicViewModel.adminResolveReport(rId, status, notes)
+                                }
+                            )
                         }
                     )
                 }

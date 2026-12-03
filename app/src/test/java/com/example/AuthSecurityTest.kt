@@ -454,4 +454,15 @@ class AuthSecurityTest {
         assertEquals(2, AppDatabase.MIGRATION_2_3.startVersion)
         assertEquals(3, AppDatabase.MIGRATION_2_3.endVersion)
     }
+
+    @Test
+    fun geminiApiKey_isNeverReadOrEmbeddedInAndroidClientCode() {
+        val repoFile = java.io.File("src/main/java/com/example/data/remote/GeminiRepository.kt")
+        val resolvedRepo = if (repoFile.exists()) repoFile else java.io.File("app/src/main/java/com/example/data/remote/GeminiRepository.kt")
+        assertTrue(resolvedRepo.exists())
+        val repoSource = resolvedRepo.readText()
+        assertFalse(repoSource.contains("BuildConfigAccess"))
+        assertFalse(repoSource.contains("GEMINI_API_KEY"))
+        assertFalse(repoSource.contains("generativelanguage.googleapis.com"))
+    }
 }

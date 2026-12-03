@@ -26,6 +26,27 @@ const CreateInteractionTaskSchema = z.object({
   systemInstruction: z.string().trim().max(4_000).optional(),
 });
 
+const GenerateContentPackageSchema = z.object({
+  topicOrUrl: z.string().trim().min(2).max(2_000),
+  contentType: z.enum(['CAPTION', 'PRODUCT_DESC', 'BLOG', 'EMAIL', 'AD_COPY', 'STORY']),
+  platform: z.string().trim().min(1).max(60),
+  tone: z.string().trim().min(1).max(60),
+  useBrandKit: z.boolean().optional().default(true),
+  brandKit: z
+    .object({
+      brandName: z.string().max(120).optional(),
+      tagline: z.string().max(240).optional(),
+      voiceTone: z.string().max(120).optional(),
+      targetAudience: z.string().max(240).optional(),
+      ctaTemplate: z.string().max(400).optional(),
+      defaultHashtags: z.string().max(400).optional(),
+      brandKeywords: z.string().max(400).optional(),
+      primaryFont: z.string().max(120).optional(),
+    })
+    .optional()
+    .nullable(),
+});
+
 export interface TasksRouterDeps {
   taskStore: TaskStore;
   geminiService: GeminiService;
@@ -33,6 +54,31 @@ export interface TasksRouterDeps {
 
 export function createTasksRouter(deps: TasksRouterDeps): Router {
   const router = Router();
+
+  router.post('/api/gemini/content-package', async (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.authUser?.uid;
+    if (!uid) {
+      res.status(401).json({ error: 'UNAUTHORIZED', message: 'Authentication required.' });
+      return;
+    }
+
+    const parsed = GenerateContentPackageSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message ?? 'Invalid content package request.',
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+
+    try {
+      const pkg = await deps.geminiService.generateContentPackage(parsed.data);
+      res.status(200).json({ ok: true, data: { package: pkg } });
+    } catch (error) {
+      handleTaskSubmissionError(error, res, `sync_${Date.now()}`, uid);
+    }
+  });
 
   router.post('/api/gemini/tasks/batch', async (req: AuthenticatedRequest, res: Response) => {
     const uid = req.authUser?.uid;

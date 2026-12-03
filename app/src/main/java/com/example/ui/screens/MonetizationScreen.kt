@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.app.Activity
 import android.widget.Toast
+import java.util.Locale
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -30,12 +31,18 @@ import com.example.data.admob.NativeAdStyle
 import com.example.data.auth.AuthManager
 import com.example.data.billing.BillingPurchaseEvent
 import com.example.data.billing.PlayBillingManager
+import com.example.monetization.UmeAdMobController
+import com.example.monetization.UmeMonetizationConfig
+import com.example.monetization.UmeViewModel
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MonetizationScreen(viewModel: ContentViewModel) {
+fun MonetizationScreen(
+    viewModel: ContentViewModel,
+    umeViewModel: UmeViewModel? = null
+) {
     val context = LocalContext.current
     val activity = context as? Activity
     val clipboardManager = LocalClipboardManager.current
@@ -190,20 +197,33 @@ fun MonetizationScreen(viewModel: ContentViewModel) {
                         Button(
                             onClick = {
                                 if (activity != null) {
-                                    AdMobManager.showRewardedAd(
-                                        activity = activity,
-                                        onRewardGranted = { amount, type ->
-                                            val granted = if (amount > 0) amount else 5
-                                            AuthManager.addCredits(granted)
-                                            Toast.makeText(context, "🎉 You earned +$granted Free AI Generation Credits!", Toast.LENGTH_LONG).show()
-                                        },
-                                        onAdClosed = {
-                                            Toast.makeText(context, "Rewarded ad completed", Toast.LENGTH_SHORT).show()
+                                    if (umeViewModel != null) {
+                                        umeViewModel.watchVerifiedRewardedAd(activity) { _, msg ->
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                         }
-                                    )
+                                    } else {
+                                        UmeAdMobController.showVerifiedRewardedAd(
+                                            activity = activity,
+                                            config = UmeMonetizationConfig(),
+                                            onSuccess = { updatedWallet, amount ->
+                                                AuthManager.applyServerMonetizationSnapshot(updatedWallet.availableCredits)
+                                                Toast.makeText(
+                                                    context,
+                                                    "Verified +$amount reward credits added to wallet.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            },
+                                            onFailure = { errorMsg ->
+                                                Toast.makeText(context, errorMsg, Toast.LENGTH_LONG).show()
+                                            }
+                                        )
+                                    }
                                 } else {
-                                    AuthManager.addCredits(5)
-                                    Toast.makeText(context, "Rewarded ad playing (+5 AI Credits rewarded)!", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        context,
+                                        "Rewarded ad playback requires an active screen.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             },
                             modifier = Modifier.weight(1f).height(44.dp).testTag("watch_rewarded_ad_btn"),
@@ -334,7 +354,7 @@ fun MonetizationScreen(viewModel: ContentViewModel) {
                                 ) {
                                     Column(modifier = Modifier.padding(8.dp)) {
                                         Text("Est. Revenue", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text("$${String.format("%.2f", adMobStats.estimatedRevenue)}", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = EmeraldSuccess)
+                                        Text("$${String.format(Locale.US, "%.2f", adMobStats.estimatedRevenue)}", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = EmeraldSuccess)
                                     }
                                 }
                                 Surface(
@@ -344,7 +364,7 @@ fun MonetizationScreen(viewModel: ContentViewModel) {
                                 ) {
                                     Column(modifier = Modifier.padding(8.dp)) {
                                         Text("eCPM", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text("$${String.format("%.2f", adMobStats.ecpm)}", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = CyanAccentLight)
+                                        Text("$${String.format(Locale.US, "%.2f", adMobStats.ecpm)}", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = CyanAccentLight)
                                     }
                                 }
                                 Surface(
@@ -364,7 +384,7 @@ fun MonetizationScreen(viewModel: ContentViewModel) {
                                 ) {
                                     Column(modifier = Modifier.padding(8.dp)) {
                                         Text("CTR", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text("${String.format("%.1f", adMobStats.ctr)}%", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = AmberWarning)
+                                        Text("${String.format(Locale.US, "%.1f", adMobStats.ctr)}%", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = AmberWarning)
                                     }
                                 }
                             }

@@ -4,7 +4,12 @@ import com.example.data.admob.AdMobManager
 import com.example.monetization.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class UmeMonetizationTest {
 
     @Test
@@ -87,5 +92,123 @@ class UmeMonetizationTest {
             "https://play.google.com/store/account/subscriptions?sku=pro_monthly_sub&package=com.aistudio.contentgenai.vyrkzp",
             url
         )
+    }
+
+    @Test
+    fun backendRepository_handlesHtml404AndHttpErrorsWithoutJsonCrash() {
+        val html404 = """
+            <html><head>
+            <meta http-equiv="content-type" content="text/html;charset=utf-8">
+            <title>404 Page not found</title>
+            </head><body><h1>Error: Page not found</h1></body></html>
+        """.trimIndent()
+
+        val res404 = UmeBackendRepository.parseBackendEnvelope(
+            statusCode = 404,
+            contentType = "text/html; charset=UTF-8",
+            rawBody = html404,
+            functionName = "umeGetUserState"
+        )
+        assertTrue(res404 is UmeApiResult.Error)
+        val err404 = res404 as UmeApiResult.Error
+        assertEquals(404, err404.code)
+        assertTrue(err404.message.contains("404"))
+        assertFalse(err404.message.contains("cannot be converted to JSONObject"))
+
+        val res401 = UmeBackendRepository.parseBackendEnvelope(
+            statusCode = 401,
+            contentType = "application/json",
+            rawBody = """{"ok":false,"error":{"code":"INVALID_TOKEN","message":"Invalid or expired Firebase ID token."}}""",
+            functionName = "umeGetUserState"
+        )
+        assertTrue(res401 is UmeApiResult.Error)
+        assertEquals(401, (res401 as UmeApiResult.Error).code)
+        assertTrue(res401.message.contains("Invalid or expired Firebase ID token"))
+
+        val res403 = UmeBackendRepository.parseBackendEnvelope(
+            statusCode = 403,
+            contentType = "text/html",
+            rawBody = "<html><head><title>403 Forbidden</title></head></html>",
+            functionName = "umeGetAdminOverview"
+        )
+        assertTrue(res403 is UmeApiResult.Error)
+        assertEquals(403, (res403 as UmeApiResult.Error).code)
+
+        val res500 = UmeBackendRepository.parseBackendEnvelope(
+            statusCode = 500,
+            contentType = "application/json",
+            rawBody = """{"ok":false,"error":{"code":"INTERNAL_ERROR","message":"Internal server error."}}""",
+            functionName = "umeVerifyRewardedAd"
+        )
+        assertTrue(res500 is UmeApiResult.Error)
+        assertEquals(500, (res500 as UmeApiResult.Error).code)
+
+        val resMalformed = UmeBackendRepository.parseBackendEnvelope(
+            statusCode = 200,
+            contentType = "application/json",
+            rawBody = """{"ok":true, broken""",
+            functionName = "umeGetUserState"
+        )
+        assertTrue(resMalformed is UmeApiResult.Error)
+        assertTrue((resMalformed as UmeApiResult.Error).message.contains("Malformed JSON"))
+    }
+
+    @Test
+    fun backendRepository_parsesValidUserStateJsonAndDefaultBaseUrl() {
+        assertEquals(
+            "https://us-central1-project-72348341-7835-4323-a34.cloudfunctions.net",
+            UmeBackendRepository.resolveFunctionsBaseUrl("")
+        )
+        assertEquals(
+            "https://us-central1-project-72348341-7835-4323-a34.cloudfunctions.net",
+            UmeBackendRepository.resolveFunctionsBaseUrl("http://insecure.example.com")
+        )
+
+        val validBody = """
+            {
+              "ok": true,
+              "data": {
+                "wallet": {
+                  "userId": "user_1",
+                  "availableCredits": 15,
+                  "rewardCredits": 15,
+                  "purchasedCredits": 0,
+                  "lifetimeEarnedCredits": 15,
+                  "lifetimeSpentCredits": 0,
+                  "updatedAtMs": 1700000000000
+                },
+                "subscription": {
+                  "userId": "user_1",
+                  "planTier": "FREE",
+                  "billingCycle": "NONE",
+                  "status": "ACTIVE"
+                },
+                "transactions": [],
+                "rewards": [],
+                "purchases": [],
+                "config": {
+                  "rewardedAdCreditAmount": 5,
+                  "freeDailyAiLimit": 10
+                },
+                "isAdmin": false,
+                "dailyUsage": { "used": 2, "limit": 10 }
+              }
+            }
+        """.trimIndent()
+
+        val env = UmeBackendRepository.parseBackendEnvelope(
+            statusCode = 200,
+            contentType = "application/json; charset=utf-8",
+            rawBody = validBody,
+            functionName = "umeGetUserState"
+        )
+        assertTrue(env is UmeApiResult.Success)
+        val dataJson = (env as UmeApiResult.Success).data.getJSONObject("data")
+        val parsed = UmeBackendRepository.parseUserStatePayload(dataJson)
+        assertEquals(15, parsed.wallet.availableCredits)
+        assertEquals(UmePlanTier.FREE, parsed.subscription.planTier)
+        assertEquals(5, parsed.config.rewardedAdCreditAmount)
+        assertEquals(2, parsed.dailyUsed)
+        assertEquals(10, parsed.dailyLimit)
     }
 }

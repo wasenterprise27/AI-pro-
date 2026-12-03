@@ -4,6 +4,13 @@ import type { Request, Response } from 'express';
 import { UmeMonetizationService, UmeServiceError } from './handlers';
 import { FirestoreUmeStore } from './store';
 import { ReportPeriodType, UmeAuthContext } from './types';
+import { enforceRateLimit, FirestoreRateLimiter, logEndpointError, RateLimiter } from '../security/guard';
+
+const FUNCTION_OPTIONS = {
+  region: 'us-central1',
+  cors: false,
+  invoker: 'public' as const,
+};
 
 function getService(): UmeMonetizationService {
   if (!admin.apps.length) {
@@ -12,10 +19,20 @@ function getService(): UmeMonetizationService {
   return new UmeMonetizationService(new FirestoreUmeStore(admin.firestore()));
 }
 
-async function authenticateBearerRequest(req: Request): Promise<UmeAuthContext> {
-  const authHeader = req.headers.authorization;
+function getUmeRateLimiter(): RateLimiter {
+  if (!admin.apps.length) {
+    admin.initializeApp();
+  }
+  return new FirestoreRateLimiter(admin.firestore());
+}
+
+async function defaultVerifyBearerToken(authHeader: string | undefined): Promise<UmeAuthContext> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw new UmeServiceError(401, 'MISSING_TOKEN', 'Authorization: Bearer <Firebase ID token> header is required.');
+    throw new UmeServiceError(
+      401,
+      'MISSING_TOKEN',
+      'Authorization: Bearer <Firebase ID token> header is required.'
+    );
   }
   const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken) {
@@ -23,6 +40,9 @@ async function authenticateBearerRequest(req: Request): Promise<UmeAuthContext> 
   }
 
   try {
+    if (!admin.apps.length) {
+      admin.initializeApp();
+    }
     const decoded = await admin.auth().verifyIdToken(idToken);
     return {
       uid: decoded.uid,
@@ -35,102 +55,187 @@ async function authenticateBearerRequest(req: Request): Promise<UmeAuthContext> 
   }
 }
 
-function sendError(res: Response, err: unknown): void {
+export function parseRequestBody(rawBody: unknown): unknown {
+  if (rawBody === undefined || rawBody === null || rawBody === '') {
+    return {};
+  }
+  if (Buffer.isBuffer(rawBody)) {
+    const asText = rawBody.toString('utf8').trim();
+    if (!asText) return {};
+    try {
+      return JSON.parse(asText);
+    } catch {
+      throw new UmeServiceError(400, 'INVALID_JSON', 'Request body must be valid JSON.');
+    }
+  }
+  if (typeof rawBody === 'string') {
+    const trimmed = rawBody.trim();
+    if (!trimmed) return {};
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      throw new UmeServiceError(400, 'INVALID_JSON', 'Request body must be valid JSON.');
+    }
+  }
+  if (typeof rawBody === 'object') {
+    return rawBody;
+  }
+  throw new UmeServiceError(400, 'INVALID_JSON', 'Request body must be a JSON object.');
+}
+
+function sendJson(res: Response, statusCode: number, payload: unknown): void {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(statusCode).json(payload);
+}
+
+function sendError(res: Response, err: unknown, endpointName = 'umeEndpoint', uid?: string): void {
+  logEndpointError(endpointName, uid, err);
   if (err instanceof UmeServiceError) {
-    res.status(err.statusCode).json({
+    sendJson(res, err.statusCode, {
       ok: false,
       error: { code: err.code, message: err.message },
     });
     return;
   }
-  const message = err instanceof Error ? err.message : 'Internal server error';
-  res.status(500).json({
+  sendJson(res, 500, {
     ok: false,
-    error: { code: 'INTERNAL_ERROR', message },
+    error: { code: 'INTERNAL_ERROR', message: 'Internal server error.' },
   });
 }
 
-function setSecurityHeaders(res: Response): void {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 'no-store');
+export async function processAuthenticatedPost(
+  req: Pick<Request, 'method' | 'headers' | 'body'>,
+  res: Response,
+  handler: (svc: UmeMonetizationService, auth: UmeAuthContext, body: unknown) => Promise<unknown>,
+  deps?: {
+    serviceFactory?: () => UmeMonetizationService;
+    tokenVerifier?: (authHeader: string | undefined) => Promise<UmeAuthContext>;
+    rateLimiter?: RateLimiter;
+    endpointName?: string;
+    rateLimitPerMinute?: number;
+  }
+): Promise<void> {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, {
+      ok: false,
+      error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST.' },
+    });
+    return;
+  }
+  const endpointName = deps?.endpointName ?? 'umeEndpoint';
+  let uid: string | undefined;
+  try {
+    const verifyToken = deps?.tokenVerifier ?? defaultVerifyBearerToken;
+    const auth = await verifyToken(req.headers.authorization);
+    uid = auth.uid;
+    if (deps?.rateLimiter && deps?.rateLimitPerMinute) {
+      await enforceRateLimit(deps.rateLimiter, endpointName, auth.uid, deps.rateLimitPerMinute, 60_000);
+    }
+    const body = parseRequestBody(req.body);
+    const svc = (deps?.serviceFactory ?? getService)();
+    const data = await handler(svc, auth, body);
+    sendJson(res, 200, { ok: true, data });
+  } catch (err) {
+    sendError(res, err, endpointName, uid);
+  }
+}
+
+export async function processSsvCallback(
+  req: Pick<Request, 'method' | 'originalUrl'>,
+  res: Response,
+  serviceFactory: () => UmeMonetizationService = getService
+): Promise<void> {
+  if (req.method !== 'GET') {
+    sendJson(res, 405, {
+      ok: false,
+      error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' },
+    });
+    return;
+  }
+  try {
+    const originalUrl = req.originalUrl ?? '';
+    const queryIdx = originalUrl.indexOf('?');
+    const rawQuery = queryIdx >= 0 ? originalUrl.slice(queryIdx + 1) : '';
+    const svc = serviceFactory();
+    const result = await svc.handleAdMobSsvCallback(rawQuery);
+    sendJson(res, 200, { ok: true, ...result });
+  } catch (err) {
+    sendError(res, err, 'umeAdMobSsvCallback');
+  }
 }
 
 function makeAuthenticatedPostEndpoint(
-  handler: (svc: UmeMonetizationService, auth: UmeAuthContext, body: unknown) => Promise<unknown>
+  endpointName: string,
+  handler: (svc: UmeMonetizationService, auth: UmeAuthContext, body: unknown) => Promise<unknown>,
+  rateLimitPerMinute?: number
 ) {
-  return onRequest({ cors: false }, async (req, res) => {
-    setSecurityHeaders(res);
-    if (req.method !== 'POST') {
-      res.status(405).json({ ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST.' } });
-      return;
-    }
-    try {
-      const auth = await authenticateBearerRequest(req);
-      const svc = getService();
-      const data = await handler(svc, auth, req.body ?? {});
-      res.status(200).json({ ok: true, data });
-    } catch (err) {
-      sendError(res, err);
-    }
+  return onRequest(FUNCTION_OPTIONS, async (req, res) => {
+    await processAuthenticatedPost(req, res, handler, {
+      endpointName,
+      rateLimiter: rateLimitPerMinute ? getUmeRateLimiter() : undefined,
+      rateLimitPerMinute,
+    });
   });
 }
 
-export const umeGetUserState = makeAuthenticatedPostEndpoint((svc, auth) =>
-  svc.getUserState(auth)
+export const umeGetUserState = makeAuthenticatedPostEndpoint('umeGetUserState', (svc, auth) =>
+  svc.getUserState(auth), 60
 );
 
-export const umeIssueRewardNonce = makeAuthenticatedPostEndpoint((svc, auth, body) =>
-  svc.issueRewardNonce(auth, body)
+export const umeIssueRewardNonce = makeAuthenticatedPostEndpoint('umeIssueRewardNonce', (svc, auth, body) =>
+  svc.issueRewardNonce(auth, body), 15
 );
 
-export const umeVerifyRewardedAd = makeAuthenticatedPostEndpoint((svc, auth, body) =>
-  svc.verifyAndCreditRewardedAd(auth, body)
+export const umeVerifyRewardedAd = makeAuthenticatedPostEndpoint('umeVerifyRewardedAd', (svc, auth, body) =>
+  svc.verifyAndCreditRewardedAd(auth, body), 15
 );
 
-export const umeVerifyPlayPurchase = makeAuthenticatedPostEndpoint((svc, auth, body) =>
-  svc.verifyAndRecordPlayPurchase(auth, body)
+export const umeVerifyPlayPurchase = makeAuthenticatedPostEndpoint('umeVerifyPlayPurchase', (svc, auth, body) =>
+  svc.verifyAndRecordPlayPurchase(auth, body), 15
 );
 
-export const umeRecordAdEvent = makeAuthenticatedPostEndpoint((svc, auth, body) =>
-  svc.recordAdEvent(auth, body)
+export const umeRecordAdEvent = makeAuthenticatedPostEndpoint('umeRecordAdEvent', (svc, auth, body) =>
+  svc.recordAdEvent(auth, body), 60
 );
 
-export const umeCheckAndConsumeAiUsage = makeAuthenticatedPostEndpoint((svc, auth, body) =>
-  svc.checkAndConsumeAiUsage(auth, body)
+export const umeCheckAndConsumeAiUsage = makeAuthenticatedPostEndpoint('umeCheckAndConsumeAiUsage', (svc, auth, body) =>
+  svc.checkAndConsumeAiUsage(auth, body), 60
 );
 
-export const umeCreateAffiliateCampaign = makeAuthenticatedPostEndpoint((svc, auth, body) =>
-  svc.createAffiliateCampaign(auth, body)
+export const umeCreateAffiliateCampaign = makeAuthenticatedPostEndpoint('umeCreateAffiliateCampaign', (svc, auth, body) =>
+  svc.createAffiliateCampaign(auth, body), 30
 );
 
-export const umeTrackAffiliateClick = makeAuthenticatedPostEndpoint((svc, auth, body) =>
-  svc.trackAffiliateClick(auth, body)
+export const umeTrackAffiliateClick = makeAuthenticatedPostEndpoint('umeTrackAffiliateClick', (svc, auth, body) =>
+  svc.trackAffiliateClick(auth, body), 60
 );
 
-export const umeListAffiliateCampaigns = makeAuthenticatedPostEndpoint((svc, auth) =>
+export const umeListAffiliateCampaigns = makeAuthenticatedPostEndpoint('umeListAffiliateCampaigns', (svc, auth) =>
   svc.listAffiliateCampaigns(auth)
 );
 
-export const umeAdminRecordAffiliateCommission = makeAuthenticatedPostEndpoint((svc, auth, body) =>
+export const umeAdminRecordAffiliateCommission = makeAuthenticatedPostEndpoint('umeAdminRecordAffiliateCommission', (svc, auth, body) =>
   svc.adminRecordAffiliateCommission(auth, body)
 );
 
-export const umeGetRevenueDashboard = makeAuthenticatedPostEndpoint((svc, auth, body) => {
+export const umeGetRevenueDashboard = makeAuthenticatedPostEndpoint('umeGetRevenueDashboard', (svc, auth, body) => {
   const rawPeriod = (body as { periodType?: string })?.periodType;
   const periodType: ReportPeriodType =
     rawPeriod === 'WEEKLY' || rawPeriod === 'MONTHLY' ? rawPeriod : 'DAILY';
   return svc.getRevenueDashboard(auth, periodType);
 });
 
-export const umeGetAdminOverview = makeAuthenticatedPostEndpoint((svc, auth) =>
+export const umeGetAdminOverview = makeAuthenticatedPostEndpoint('umeGetAdminOverview', (svc, auth) =>
   svc.getAdminOverview(auth)
 );
 
-export const umeUpdateMonetizationConfig = makeAuthenticatedPostEndpoint((svc, auth, body) =>
+export const umeUpdateMonetizationConfig = makeAuthenticatedPostEndpoint('umeUpdateMonetizationConfig', (svc, auth, body) =>
   svc.updateMonetizationConfig(auth, body)
 );
 
-export const umeAdminAdjustUser = makeAuthenticatedPostEndpoint((svc, auth, body) =>
+export const umeAdminAdjustUser = makeAuthenticatedPostEndpoint('umeAdminAdjustUser', (svc, auth, body) =>
   svc.adminAdjustUser(auth, body)
 );
 
@@ -138,19 +243,6 @@ export const umeAdminAdjustUser = makeAuthenticatedPostEndpoint((svc, auth, body
  * Official Google AdMob Rewarded Video Server-Side Verification (SSV) webhook callback.
  * Google invokes this GET endpoint with an ECDSA-SHA256 signed query string.
  */
-export const umeAdMobSsvCallback = onRequest({ cors: false }, async (req, res) => {
-  setSecurityHeaders(res);
-  if (req.method !== 'GET') {
-    res.status(405).json({ ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
-    return;
-  }
-  try {
-    const queryIdx = req.originalUrl.indexOf('?');
-    const rawQuery = queryIdx >= 0 ? req.originalUrl.slice(queryIdx + 1) : '';
-    const svc = getService();
-    const result = await svc.handleAdMobSsvCallback(rawQuery);
-    res.status(200).json({ ok: true, ...result });
-  } catch (err) {
-    sendError(res, err);
-  }
+export const umeAdMobSsvCallback = onRequest(FUNCTION_OPTIONS, async (req, res) => {
+  await processSsvCallback(req, res);
 });

@@ -4,7 +4,9 @@ import * as crypto from 'crypto';
 import { InMemoryUmeStore } from '../src/monetization/store';
 import { UmeMonetizationService, UmeServiceError } from '../src/monetization/handlers';
 import { verifyAdMobSsvQuery } from '../src/monetization/admobSsvVerifier';
+import { processAuthenticatedPost, processSsvCallback } from '../src/monetization/endpoints';
 import { DefaultMonetizationConfig } from '../src/monetization/types';
+import type { Response } from 'express';
 
 const USER_AUTH = { uid: 'user_123', email: 'creator@example.com', emailVerified: true };
 const OTHER_AUTH = { uid: 'user_999', email: 'other@example.com', emailVerified: true };
@@ -260,3 +262,218 @@ test('Admin access strictly rejects non-admin users and separates estimated AdMo
   assert.equal(overview.dailyReport.verifiedAffiliateCommissionUsd, 12.5);
   assert.equal(overview.dailyReport.adImpressions, 1);
 });
+
+test('Atomic transactions prevent duplicate reward credits, duplicate Play purchases, and negative AI credit balances under concurrency', async () => {
+  const store = new InMemoryUmeStore();
+  const svc = new UmeMonetizationService(store, async () => ({
+    verifiedWithPlayApi: true,
+    valid: true,
+    reason: 'Verified',
+    orderId: 'GPA.7777-8888',
+    verifiedAmountUsd: 4.99,
+    currencyCode: 'USD',
+  }));
+
+  const issued = await svc.issueRewardNonce(USER_AUTH, {
+    adUnitId: 'ca-app-pub-3940256099942544/5224354917',
+  });
+
+  const rewardAttempts = await Promise.allSettled([
+    svc.verifyAndCreditRewardedAd(USER_AUTH, {
+      nonce: issued.nonce,
+      adUnitId: 'ca-app-pub-3940256099942544/5224354917',
+      adPlaybackCompleted: true,
+    }),
+    svc.verifyAndCreditRewardedAd(USER_AUTH, {
+      nonce: issued.nonce,
+      adUnitId: 'ca-app-pub-3940256099942544/5224354917',
+      adPlaybackCompleted: true,
+    }),
+  ]);
+
+  const fulfilledRewards = rewardAttempts.filter((r) => r.status === 'fulfilled');
+  const rejectedRewards = rewardAttempts.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+  assert.equal(fulfilledRewards.length, 1);
+  assert.equal(rejectedRewards.length, 1);
+  assert.ok(rejectedRewards[0].reason instanceof UmeServiceError);
+  assert.equal((rejectedRewards[0].reason as UmeServiceError).code, 'DUPLICATE_REWARD');
+
+  const purchaseAttempts = await Promise.allSettled([
+    svc.verifyAndRecordPlayPurchase(USER_AUTH, {
+      productId: 'credits_100_pack',
+      productType: 'INAPP',
+      billingCycle: 'NONE',
+      purchaseToken: 'concurrent_token_99999999',
+      packageName: 'com.aistudio.contentgenai.vyrkzp',
+      reportedAmountUsd: 4.99,
+    }),
+    svc.verifyAndRecordPlayPurchase(USER_AUTH, {
+      productId: 'credits_100_pack',
+      productType: 'INAPP',
+      billingCycle: 'NONE',
+      purchaseToken: 'concurrent_token_99999999',
+      packageName: 'com.aistudio.contentgenai.vyrkzp',
+      reportedAmountUsd: 4.99,
+    }),
+  ]);
+  assert.equal(purchaseAttempts.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(purchaseAttempts.filter((r) => r.status === 'rejected').length, 1);
+
+  const stateBeforeDebit = await svc.getUserState(USER_AUTH);
+  assert.equal(stateBeforeDebit.wallet.availableCredits, 115); // 10 starter + 5 reward + 100 purchase
+
+  // Debit attempts exceeding balance must never go negative
+  const debits = await Promise.all(
+    Array.from({ length: 8 }, () =>
+      svc.checkAndConsumeAiUsage(USER_AUTH, {
+        featureType: 'video_studio',
+        creditCost: 20,
+      })
+    )
+  );
+  const allowedDebits = debits.filter((d) => d.allowed);
+  assert.equal(allowedDebits.length, 5); // 5 * 20 = 100 <= 115, 6th needs 120 > 115
+  const stateAfterDebit = await svc.getUserState(USER_AUTH);
+  assert.equal(stateAfterDebit.wallet.availableCredits, 15);
+  assert.ok(stateAfterDebit.wallet.availableCredits >= 0);
+});
+
+function createMockResponse() {
+  const headers: Record<string, string> = {};
+  let statusCode = 200;
+  let body: unknown = null;
+  const res = {
+    setHeader(k: string, v: string) {
+      headers[k.toLowerCase()] = v;
+      return this;
+    },
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json(payload: unknown) {
+      body = payload;
+      return this;
+    },
+  } as unknown as Response;
+  return {
+    res,
+    get statusCode() {
+      return statusCode;
+    },
+    get headers() {
+      return headers;
+    },
+    get body() {
+      return body as Record<string, unknown>;
+    },
+  };
+}
+
+test('HTTP endpoint wrappers always emit strict JSON responses for success, auth, method, and server errors', async () => {
+  const store = new InMemoryUmeStore();
+  const svc = new UmeMonetizationService(store);
+
+  // 1. Wrong HTTP method -> 405 JSON
+  const methodMock = createMockResponse();
+  await processAuthenticatedPost(
+    { method: 'GET', headers: {}, body: {} },
+    methodMock.res,
+    (s, auth) => s.getUserState(auth),
+    { serviceFactory: () => svc, tokenVerifier: async () => USER_AUTH }
+  );
+  assert.equal(methodMock.statusCode, 405);
+  assert.equal(methodMock.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(methodMock.body.ok, false);
+
+  // 2. Missing bearer token -> 401 JSON (default token verifier)
+  const unauthMock = createMockResponse();
+  await processAuthenticatedPost(
+    { method: 'POST', headers: {}, body: {} },
+    unauthMock.res,
+    (s, auth) => s.getUserState(auth),
+    { serviceFactory: () => svc }
+  );
+  assert.equal(unauthMock.statusCode, 401);
+  assert.equal(unauthMock.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal((unauthMock.body.error as { code: string }).code, 'MISSING_TOKEN');
+
+  // 3. Invalid raw JSON string body -> 400 JSON
+  const badJsonMock = createMockResponse();
+  await processAuthenticatedPost(
+    { method: 'POST', headers: { authorization: 'Bearer ok' }, body: '{not-json' },
+    badJsonMock.res,
+    (s, auth) => s.getUserState(auth),
+    { serviceFactory: () => svc, tokenVerifier: async () => USER_AUTH }
+  );
+  assert.equal(badJsonMock.statusCode, 400);
+  assert.equal((badJsonMock.body.error as { code: string }).code, 'INVALID_JSON');
+
+  // 4. Valid request -> 200 JSON with wallet & config
+  const okMock = createMockResponse();
+  await processAuthenticatedPost(
+    { method: 'POST', headers: { authorization: 'Bearer ok' }, body: '{}' },
+    okMock.res,
+    (s, auth) => s.getUserState(auth),
+    { serviceFactory: () => svc, tokenVerifier: async () => USER_AUTH }
+  );
+  assert.equal(okMock.statusCode, 200);
+  assert.equal(okMock.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(okMock.body.ok, true);
+  assert.equal(
+    ((okMock.body.data as { wallet: { availableCredits: number } }).wallet.availableCredits),
+    10
+  );
+
+  // 5. Unexpected crash -> sanitized 500 JSON (never leaks internal details)
+  const errMock = createMockResponse();
+  await processAuthenticatedPost(
+    { method: 'POST', headers: { authorization: 'Bearer ok' }, body: {} },
+    errMock.res,
+    async () => {
+      throw new Error('Sensitive database stack detail');
+    },
+    { serviceFactory: () => svc, tokenVerifier: async () => USER_AUTH }
+  );
+  assert.equal(errMock.statusCode, 500);
+  assert.equal((errMock.body.error as { message: string }).message, 'Internal server error.');
+
+  // 6. SSV callback wrong method -> 405 JSON
+  const ssvMethodMock = createMockResponse();
+  await processSsvCallback({ method: 'POST', originalUrl: '/' }, ssvMethodMock.res, () => svc);
+  assert.equal(ssvMethodMock.statusCode, 405);
+  assert.equal(ssvMethodMock.headers['content-type'], 'application/json; charset=utf-8');
+});
+
+test('Play SUBS purchase with localized NGN 15000 price and unconfigured SKU unlocks PRO tier and credits cleanly', async () => {
+  const store = new InMemoryUmeStore();
+  const svc = new UmeMonetizationService(store, async () => ({
+    verifiedWithPlayApi: true,
+    valid: true,
+    reason: 'Verified via Google Play Developer API',
+    orderId: 'GPA.1500-0NGN-0001',
+    verifiedAmountUsd: 15000,
+    currencyCode: 'NGN',
+    subscriptionStatus: 'ACTIVE',
+    autoRenewing: true,
+    expiryTimeMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+  }));
+
+  const verified = await svc.verifyAndRecordPlayPurchase(USER_AUTH, {
+    productId: 'creator_monthly_15000',
+    productType: 'SUBS',
+    billingCycle: 'NONE',
+    purchaseToken: 'play_ngn_15000_sub_token_abcdef',
+    packageName: 'com.aistudio.contentgenai.vyrkzp',
+    reportedAmountUsd: 15000,
+    currencyCode: 'NGN',
+  });
+
+  assert.equal(verified.purchase.planGranted, 'PRO');
+  assert.equal(verified.purchase.currencyCode, 'NGN');
+  assert.equal(verified.subscription.planTier, 'PRO');
+  assert.equal(verified.subscription.billingCycle, 'MONTHLY');
+  assert.equal(verified.subscription.status, 'ACTIVE');
+  assert.equal(verified.wallet.availableCredits, 260); // 10 starter + 250 Pro allocation
+});
+

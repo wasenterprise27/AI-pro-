@@ -6,13 +6,16 @@ import {
   AffiliateEvent,
   DailyUsageRecord,
   DefaultMonetizationConfig,
+  DefaultVideoStudioCosts,
   MonetizationConfig,
   PurchaseTransaction,
   ReportPeriodType,
   RevenueReport,
   RewardTransaction,
+  UmeServiceError,
   UserSubscription,
   UserWallet,
+  VideoCreditReservation,
   WalletTransaction,
 } from './types';
 
@@ -76,6 +79,90 @@ export interface UmeStore {
   listRevenueReports(periodType?: ReportPeriodType, limit?: number): Promise<RevenueReport[]>;
   countWallets(): Promise<number>;
   listWallets(limit?: number): Promise<UserWallet[]>;
+
+  claimAndCreditRewardTransaction(params: {
+    nonce: string;
+    userId: string;
+    adUnitId: string;
+    ssvTransactionId?: string;
+    nowMs: number;
+    dailyCap: number;
+    startOfDayMs: number;
+    txId: string;
+  }): Promise<{
+    reward: RewardTransaction;
+    wallet: UserWallet;
+    transaction: WalletTransaction;
+  }>;
+
+  recordPlayPurchaseTransaction(params: {
+    userId: string;
+    tokenHash: string;
+    purchase: PurchaseTransaction;
+    subscriptionUpdate?: UserSubscription;
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    purchase: PurchaseTransaction;
+    wallet: UserWallet;
+    subscription: UserSubscription;
+  }>;
+
+  consumeAiUsageTransaction(params: {
+    userId: string;
+    featureType: string;
+    creditCost: number;
+    dateKey: string;
+    dailyLimit: number;
+    planTier: UserSubscription['planTier'];
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    allowed: boolean;
+    remainingToday: number;
+    dailyLimit: number;
+    wallet: UserWallet;
+    planTier: UserSubscription['planTier'];
+    reason: string;
+  }>;
+
+  getDailyVideoUsageCount(userId: string, dateKey: string): Promise<number>;
+
+  reserveCreditsForJob(params: {
+    userId: string;
+    jobId: string;
+    reservationId: string;
+    idempotencyKey: string;
+    featureType: string;
+    creditCost: number;
+    dateKey: string;
+    dailyVideoLimit: number;
+    planTier: UserSubscription['planTier'];
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    reservation: VideoCreditReservation;
+    wallet: UserWallet;
+    alreadyExisted: boolean;
+  }>;
+
+  settleCreditReservation(params: {
+    reservationId: string;
+    userId: string;
+    txId: string;
+    nowMs: number;
+  }): Promise<VideoCreditReservation>;
+
+  refundCreditReservation(params: {
+    reservationId: string;
+    userId: string;
+    reason: string;
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    reservation: VideoCreditReservation;
+    wallet: UserWallet;
+  }>;
 }
 
 function makeDefaultWallet(userId: string, nowMs = Date.now()): UserWallet {
@@ -145,6 +232,10 @@ export class FirestoreUmeStore implements UmeStore {
       iapProducts: {
         ...DefaultMonetizationConfig.iapProducts,
         ...(data.iapProducts ?? {}),
+      },
+      videoStudioCosts: {
+        ...DefaultVideoStudioCosts,
+        ...(data.videoStudioCosts ?? {}),
       },
     };
   }
@@ -408,6 +499,597 @@ export class FirestoreUmeStore implements UmeStore {
       .get();
     return snap.docs.map((d) => d.data() as UserWallet);
   }
+
+  async claimAndCreditRewardTransaction(params: {
+    nonce: string;
+    userId: string;
+    adUnitId: string;
+    ssvTransactionId?: string;
+    nowMs: number;
+    dailyCap: number;
+    startOfDayMs: number;
+    txId: string;
+  }): Promise<{
+    reward: RewardTransaction;
+    wallet: UserWallet;
+    transaction: WalletTransaction;
+  }> {
+    let expiredRewardRef: admin.firestore.DocumentReference | null = null;
+    let expiredRewardData: RewardTransaction | null = null;
+
+    const result = await this.db.runTransaction(async (trx) => {
+      const nonceQuery = this.db
+        .collection('reward_transactions')
+        .where('nonce', '==', params.nonce)
+        .limit(1);
+      const nonceSnap = await trx.get(nonceQuery);
+      if (nonceSnap.empty) {
+        throw new UmeServiceError(404, 'NONCE_NOT_FOUND', 'Reward verification nonce not found.');
+      }
+
+      const pendingDoc = nonceSnap.docs[0];
+      const pending = pendingDoc.data() as RewardTransaction;
+
+      if (pending.userId !== params.userId) {
+        throw new UmeServiceError(403, 'PERMISSION_DENIED', 'Reward nonce does not belong to this user.');
+      }
+      if (pending.status !== 'PENDING') {
+        throw new UmeServiceError(409, 'DUPLICATE_REWARD', 'Reward nonce has already been processed.');
+      }
+      if (params.nowMs - pending.createdAtMs > 15 * 60 * 1000) {
+        expiredRewardRef = pendingDoc.ref;
+        expiredRewardData = { ...pending, status: 'REJECTED' };
+        return null;
+      }
+
+      if (params.ssvTransactionId) {
+        const ssvSnap = await trx.get(
+          this.db
+            .collection('reward_transactions')
+            .where('ssvTransactionId', '==', params.ssvTransactionId)
+            .limit(1)
+        );
+        if (!ssvSnap.empty && ssvSnap.docs[0].id !== pending.rewardId) {
+          throw new UmeServiceError(409, 'DUPLICATE_SSV_TRANSACTION', 'Duplicate AdMob SSV transaction ID.');
+        }
+      }
+
+      const dailySnap = await trx.get(
+        this.db
+          .collection('reward_transactions')
+          .where('userId', '==', params.userId)
+          .where('status', '==', 'VERIFIED')
+          .where('verifiedAtMs', '>=', params.startOfDayMs)
+      );
+      if (dailySnap.size >= params.dailyCap) {
+        throw new UmeServiceError(429, 'DAILY_REWARD_CAP_REACHED', 'Daily rewarded ad cap exceeded.');
+      }
+
+      const walletRef = this.db.collection('user_wallets').doc(params.userId);
+      const walletSnap = await trx.get(walletRef);
+      const wallet = walletSnap.exists
+        ? (walletSnap.data() as UserWallet)
+        : makeDefaultWallet(params.userId, params.nowMs);
+
+      const verifiedReward: RewardTransaction = {
+        ...pending,
+        ssvTransactionId: params.ssvTransactionId ?? '',
+        adUnitId: params.adUnitId,
+        status: 'VERIFIED',
+        verificationMethod: params.ssvTransactionId ? 'ADMOB_SSV_ECDSA' : 'SIGNED_NONCE_COMPLETION',
+        verifiedAtMs: params.nowMs,
+      };
+
+      const updatedWallet: UserWallet = {
+        ...wallet,
+        availableCredits: wallet.availableCredits + verifiedReward.rewardAmount,
+        rewardCredits: wallet.rewardCredits + verifiedReward.rewardAmount,
+        lifetimeEarnedCredits: wallet.lifetimeEarnedCredits + verifiedReward.rewardAmount,
+        updatedAtMs: params.nowMs,
+      };
+
+      const tx: WalletTransaction = {
+        txId: params.txId,
+        userId: params.userId,
+        type: 'REWARD_CREDIT',
+        amountDelta: verifiedReward.rewardAmount,
+        creditBucket: 'REWARD',
+        balanceAfter: updatedWallet.availableCredits,
+        source: 'admob_rewarded_video',
+        referenceId: verifiedReward.rewardId,
+        createdAtMs: params.nowMs,
+      };
+
+      trx.set(pendingDoc.ref, verifiedReward, { merge: true });
+      trx.set(walletRef, updatedWallet);
+      trx.set(this.db.collection('wallet_transactions').doc(tx.txId), tx);
+
+      return { reward: verifiedReward, wallet: updatedWallet, transaction: tx };
+    });
+
+    if (!result) {
+      if (expiredRewardRef && expiredRewardData) {
+        await (expiredRewardRef as admin.firestore.DocumentReference).set(expiredRewardData, { merge: true });
+      }
+      throw new UmeServiceError(410, 'NONCE_EXPIRED', 'Reward nonce expired before completion.');
+    }
+
+    return result;
+  }
+
+  async recordPlayPurchaseTransaction(params: {
+    userId: string;
+    tokenHash: string;
+    purchase: PurchaseTransaction;
+    subscriptionUpdate?: UserSubscription;
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    purchase: PurchaseTransaction;
+    wallet: UserWallet;
+    subscription: UserSubscription;
+  }> {
+    return this.db.runTransaction(async (trx) => {
+      const deterministicRef = this.db.collection('purchase_transactions').doc(params.tokenHash);
+      const deterministicSnap = await trx.get(deterministicRef);
+      if (deterministicSnap.exists) {
+        throw new UmeServiceError(
+          409,
+          'DUPLICATE_PURCHASE',
+          'Purchase token has already been verified and recorded.'
+        );
+      }
+
+      const legacyQuerySnap = await trx.get(
+        this.db
+          .collection('purchase_transactions')
+          .where('purchaseTokenHash', '==', params.tokenHash)
+          .limit(1)
+      );
+      if (!legacyQuerySnap.empty) {
+        throw new UmeServiceError(
+          409,
+          'DUPLICATE_PURCHASE',
+          'Purchase token has already been verified and recorded.'
+        );
+      }
+
+      const walletRef = this.db.collection('user_wallets').doc(params.userId);
+      const walletSnap = await trx.get(walletRef);
+      const wallet = walletSnap.exists
+        ? (walletSnap.data() as UserWallet)
+        : makeDefaultWallet(params.userId, params.nowMs);
+
+      const subRef = this.db.collection('user_subscriptions').doc(params.userId);
+      const subSnap = await trx.get(subRef);
+      const existingSub = subSnap.exists
+        ? (subSnap.data() as UserSubscription)
+        : makeDefaultSubscription(params.userId, params.nowMs);
+
+      const updatedWallet: UserWallet = {
+        ...wallet,
+        availableCredits: wallet.availableCredits + params.purchase.creditsGranted,
+        purchasedCredits: wallet.purchasedCredits + params.purchase.creditsGranted,
+        lifetimeEarnedCredits: wallet.lifetimeEarnedCredits + params.purchase.creditsGranted,
+        updatedAtMs: params.nowMs,
+      };
+
+      const nextSubscription = params.subscriptionUpdate ?? existingSub;
+
+      trx.set(deterministicRef, params.purchase);
+      trx.set(walletRef, updatedWallet);
+      trx.set(this.db.collection('wallet_transactions').doc(params.txId), {
+        txId: params.txId,
+        userId: params.userId,
+        type: 'PURCHASE_CREDIT',
+        amountDelta: params.purchase.creditsGranted,
+        creditBucket: 'PURCHASED',
+        balanceAfter: updatedWallet.availableCredits,
+        source: `play_${params.purchase.productType.toLowerCase()}_${params.purchase.productId}`,
+        referenceId: params.purchase.txId,
+        createdAtMs: params.nowMs,
+      } satisfies WalletTransaction);
+
+      if (params.subscriptionUpdate) {
+        trx.set(subRef, params.subscriptionUpdate, { merge: true });
+      } else if (!subSnap.exists) {
+        trx.set(subRef, existingSub);
+      }
+
+      return {
+        purchase: params.purchase,
+        wallet: updatedWallet,
+        subscription: nextSubscription,
+      };
+    });
+  }
+
+  async consumeAiUsageTransaction(params: {
+    userId: string;
+    featureType: string;
+    creditCost: number;
+    dateKey: string;
+    dailyLimit: number;
+    planTier: UserSubscription['planTier'];
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    allowed: boolean;
+    remainingToday: number;
+    dailyLimit: number;
+    wallet: UserWallet;
+    planTier: UserSubscription['planTier'];
+    reason: string;
+  }> {
+    return this.db.runTransaction(async (trx) => {
+      const walletRef = this.db.collection('user_wallets').doc(params.userId);
+      const usageRef = this.db.collection('usage_daily').doc(`${params.userId}_${params.dateKey}`);
+
+      const [walletSnap, usageSnap] = await Promise.all([trx.get(walletRef), trx.get(usageRef)]);
+      const wallet = walletSnap.exists
+        ? (walletSnap.data() as UserWallet)
+        : makeDefaultWallet(params.userId, params.nowMs);
+      const usage = usageSnap.exists ? (usageSnap.data() as DailyUsageRecord) : null;
+      const usedToday = usage?.generationsUsed ?? 0;
+
+      if (!walletSnap.exists) {
+        trx.set(walletRef, wallet);
+      }
+
+      if (usedToday >= params.dailyLimit) {
+        return {
+          allowed: false,
+          remainingToday: 0,
+          dailyLimit: params.dailyLimit,
+          wallet,
+          planTier: params.planTier,
+          reason: `Daily ${params.planTier} limit (${params.dailyLimit}) reached. Upgrade your plan or retry tomorrow.`,
+        };
+      }
+
+      if (wallet.availableCredits < params.creditCost) {
+        return {
+          allowed: false,
+          remainingToday: Math.max(0, params.dailyLimit - usedToday),
+          dailyLimit: params.dailyLimit,
+          wallet,
+          planTier: params.planTier,
+          reason: `Insufficient credits (${wallet.availableCredits} available, ${params.creditCost} needed). Watch a rewarded ad or top up credits.`,
+        };
+      }
+
+      const rewardDebit = Math.min(wallet.rewardCredits, params.creditCost);
+      const purchasedDebit = params.creditCost - rewardDebit;
+      const updatedWallet: UserWallet = {
+        ...wallet,
+        availableCredits: wallet.availableCredits - params.creditCost,
+        rewardCredits: wallet.rewardCredits - rewardDebit,
+        purchasedCredits: wallet.purchasedCredits - purchasedDebit,
+        lifetimeSpentCredits: wallet.lifetimeSpentCredits + params.creditCost,
+        updatedAtMs: params.nowMs,
+      };
+
+      const creditBucket: WalletTransaction['creditBucket'] =
+        rewardDebit > 0 && purchasedDebit > 0
+          ? 'MIXED'
+          : rewardDebit > 0
+            ? 'REWARD'
+            : 'PURCHASED';
+
+      trx.set(walletRef, updatedWallet);
+      trx.set(this.db.collection('wallet_transactions').doc(params.txId), {
+        txId: params.txId,
+        userId: params.userId,
+        type: 'USAGE_DEBIT',
+        amountDelta: -params.creditCost,
+        creditBucket,
+        balanceAfter: updatedWallet.availableCredits,
+        source: params.featureType,
+        referenceId: `use_${params.dateKey}_${usedToday + 1}`,
+        createdAtMs: params.nowMs,
+      } satisfies WalletTransaction);
+      trx.set(
+        usageRef,
+        {
+          userId: params.userId,
+          dateKey: params.dateKey,
+          generationsUsed: usedToday + 1,
+          lastFeatureType: params.featureType,
+          updatedAtMs: params.nowMs,
+        } satisfies DailyUsageRecord,
+        { merge: true }
+      );
+
+      return {
+        allowed: true,
+        remainingToday: Math.max(0, params.dailyLimit - (usedToday + 1)),
+        dailyLimit: params.dailyLimit,
+        wallet: updatedWallet,
+        planTier: params.planTier,
+        reason: 'Approved',
+      };
+    });
+  }
+
+  async getDailyVideoUsageCount(userId: string, dateKey: string): Promise<number> {
+    const snap = await this.db.collection('usage_daily').doc(`${userId}_${dateKey}`).get();
+    if (!snap.exists) return 0;
+    const data = snap.data() as { videoGenerationsUsed?: number } | undefined;
+    return data?.videoGenerationsUsed ?? 0;
+  }
+
+  async reserveCreditsForJob(params: {
+    userId: string;
+    jobId: string;
+    reservationId: string;
+    idempotencyKey: string;
+    featureType: string;
+    creditCost: number;
+    dateKey: string;
+    dailyVideoLimit: number;
+    planTier: UserSubscription['planTier'];
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    reservation: VideoCreditReservation;
+    wallet: UserWallet;
+    alreadyExisted: boolean;
+  }> {
+    return this.db.runTransaction(async (trx) => {
+      const idemDocId = `${params.userId}_${params.idempotencyKey}`;
+      const existingByIdem = await trx.get(
+        this.db.collection('video_credit_reservations').doc(idemDocId)
+      );
+      const walletRef = this.db.collection('user_wallets').doc(params.userId);
+      const usageRef = this.db.collection('usage_daily').doc(`${params.userId}_${params.dateKey}`);
+
+      const [walletSnap, usageSnap] = await Promise.all([trx.get(walletRef), trx.get(usageRef)]);
+      const wallet = walletSnap.exists
+        ? (walletSnap.data() as UserWallet)
+        : makeDefaultWallet(params.userId, params.nowMs);
+
+      if (existingByIdem.exists) {
+        return {
+          reservation: existingByIdem.data() as VideoCreditReservation,
+          wallet,
+          alreadyExisted: true,
+        };
+      }
+
+      if (!walletSnap.exists) {
+        trx.set(walletRef, wallet);
+      }
+
+      const usageData = usageSnap.exists
+        ? (usageSnap.data() as DailyUsageRecord & { videoGenerationsUsed?: number })
+        : null;
+      const usedVideosToday = usageData?.videoGenerationsUsed ?? 0;
+
+      if (params.dailyVideoLimit <= 0 || usedVideosToday >= params.dailyVideoLimit) {
+        throw new UmeServiceError(
+          429,
+          'DAILY_VIDEO_LIMIT_REACHED',
+          `Daily ${params.planTier} video generation limit (${params.dailyVideoLimit}) reached.`
+        );
+      }
+
+      if (wallet.availableCredits < params.creditCost) {
+        throw new UmeServiceError(
+          402,
+          'INSUFFICIENT_CREDITS',
+          `Insufficient credits (${wallet.availableCredits} available, ${params.creditCost} required). Watch a rewarded ad or purchase a credit pack.`
+        );
+      }
+
+      const rewardDeducted = Math.min(wallet.rewardCredits, params.creditCost);
+      const purchasedDeducted = params.creditCost - rewardDeducted;
+      const updatedWallet: UserWallet = {
+        ...wallet,
+        availableCredits: wallet.availableCredits - params.creditCost,
+        rewardCredits: wallet.rewardCredits - rewardDeducted,
+        purchasedCredits: wallet.purchasedCredits - purchasedDeducted,
+        lifetimeSpentCredits: wallet.lifetimeSpentCredits + params.creditCost,
+        updatedAtMs: params.nowMs,
+      };
+
+      const reservation: VideoCreditReservation = {
+        reservationId: idemDocId,
+        userId: params.userId,
+        jobId: params.jobId,
+        idempotencyKey: params.idempotencyKey,
+        featureType: params.featureType,
+        dateKey: params.dateKey,
+        creditCost: params.creditCost,
+        rewardDeducted,
+        purchasedDeducted,
+        status: params.creditCost === 0 ? 'SETTLED' : 'RESERVED',
+        reason: 'Reserved prior to video/media processing',
+        createdAtMs: params.nowMs,
+        resolvedAtMs: params.creditCost === 0 ? params.nowMs : 0,
+      };
+
+      const bucket: WalletTransaction['creditBucket'] =
+        rewardDeducted > 0 && purchasedDeducted > 0
+          ? 'MIXED'
+          : rewardDeducted > 0
+            ? 'REWARD'
+            : 'PURCHASED';
+
+      trx.set(walletRef, updatedWallet);
+      trx.set(this.db.collection('video_credit_reservations').doc(idemDocId), reservation);
+      trx.set(
+        usageRef,
+        {
+          userId: params.userId,
+          dateKey: params.dateKey,
+          generationsUsed: usageData?.generationsUsed ?? 0,
+          videoGenerationsUsed: usedVideosToday + 1,
+          lastFeatureType: params.featureType,
+          updatedAtMs: params.nowMs,
+        },
+        { merge: true }
+      );
+
+      if (params.creditCost > 0) {
+        trx.set(this.db.collection('wallet_transactions').doc(params.txId), {
+          txId: params.txId,
+          userId: params.userId,
+          type: 'CREDIT_RESERVATION',
+          amountDelta: -params.creditCost,
+          creditBucket: bucket,
+          balanceAfter: updatedWallet.availableCredits,
+          source: params.featureType,
+          referenceId: params.jobId,
+          createdAtMs: params.nowMs,
+        } satisfies WalletTransaction);
+      }
+
+      return {
+        reservation,
+        wallet: updatedWallet,
+        alreadyExisted: false,
+      };
+    });
+  }
+
+  async settleCreditReservation(params: {
+    reservationId: string;
+    userId: string;
+    txId: string;
+    nowMs: number;
+  }): Promise<VideoCreditReservation> {
+    return this.db.runTransaction(async (trx) => {
+      const ref = this.db.collection('video_credit_reservations').doc(params.reservationId);
+      const snap = await trx.get(ref);
+      if (!snap.exists) {
+        throw new UmeServiceError(404, 'RESERVATION_NOT_FOUND', 'Credit reservation not found.');
+      }
+      const res = snap.data() as VideoCreditReservation;
+      if (res.userId !== params.userId) {
+        throw new UmeServiceError(403, 'PERMISSION_DENIED', 'Reservation belongs to another user.');
+      }
+      if (res.status !== 'RESERVED') {
+        return res;
+      }
+
+      const settled: VideoCreditReservation = {
+        ...res,
+        status: 'SETTLED',
+        reason: 'Completed and settled',
+        resolvedAtMs: params.nowMs,
+      };
+      trx.set(ref, settled, { merge: true });
+
+      const walletSnap = await trx.get(this.db.collection('user_wallets').doc(params.userId));
+      const balanceAfter = walletSnap.exists
+        ? (walletSnap.data() as UserWallet).availableCredits
+        : 0;
+
+      if (res.creditCost > 0) {
+        trx.set(this.db.collection('wallet_transactions').doc(params.txId), {
+          txId: params.txId,
+          userId: params.userId,
+          type: 'CREDIT_SETTLEMENT',
+          amountDelta: 0,
+          creditBucket:
+            res.rewardDeducted > 0 && res.purchasedDeducted > 0
+              ? 'MIXED'
+              : res.rewardDeducted > 0
+                ? 'REWARD'
+                : 'PURCHASED',
+          balanceAfter,
+          source: res.featureType,
+          referenceId: res.jobId,
+          createdAtMs: params.nowMs,
+        } satisfies WalletTransaction);
+      }
+
+      return settled;
+    });
+  }
+
+  async refundCreditReservation(params: {
+    reservationId: string;
+    userId: string;
+    reason: string;
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    reservation: VideoCreditReservation;
+    wallet: UserWallet;
+  }> {
+    return this.db.runTransaction(async (trx) => {
+      const ref = this.db.collection('video_credit_reservations').doc(params.reservationId);
+      const walletRef = this.db.collection('user_wallets').doc(params.userId);
+      const [resSnap, walletSnap] = await Promise.all([trx.get(ref), trx.get(walletRef)]);
+
+      if (!resSnap.exists) {
+        throw new UmeServiceError(404, 'RESERVATION_NOT_FOUND', 'Credit reservation not found.');
+      }
+      const res = resSnap.data() as VideoCreditReservation;
+      if (res.userId !== params.userId) {
+        throw new UmeServiceError(403, 'PERMISSION_DENIED', 'Reservation belongs to another user.');
+      }
+
+      const wallet = walletSnap.exists
+        ? (walletSnap.data() as UserWallet)
+        : makeDefaultWallet(params.userId, params.nowMs);
+
+      if (res.status === 'REFUNDED') {
+        return { reservation: res, wallet };
+      }
+
+      const updatedWallet: UserWallet = {
+        ...wallet,
+        availableCredits: wallet.availableCredits + res.creditCost,
+        rewardCredits: wallet.rewardCredits + res.rewardDeducted,
+        purchasedCredits: wallet.purchasedCredits + res.purchasedDeducted,
+        lifetimeSpentCredits: Math.max(0, wallet.lifetimeSpentCredits - res.creditCost),
+        updatedAtMs: params.nowMs,
+      };
+
+      const refunded: VideoCreditReservation = {
+        ...res,
+        status: 'REFUNDED',
+        reason: params.reason.slice(0, 240),
+        resolvedAtMs: params.nowMs,
+      };
+
+      const usageRef = this.db.collection('usage_daily').doc(`${params.userId}_${res.dateKey}`);
+      const usageSnap = await trx.get(usageRef);
+      if (usageSnap.exists) {
+        const usageData = usageSnap.data() as { videoGenerationsUsed?: number };
+        const currentVideos = usageData.videoGenerationsUsed ?? 0;
+        if (currentVideos > 0) {
+          trx.set(usageRef, { videoGenerationsUsed: currentVideos - 1, updatedAtMs: params.nowMs }, { merge: true });
+        }
+      }
+
+      trx.set(walletRef, updatedWallet);
+      trx.set(ref, refunded, { merge: true });
+
+      if (res.creditCost > 0) {
+        trx.set(this.db.collection('wallet_transactions').doc(params.txId), {
+          txId: params.txId,
+          userId: params.userId,
+          type: 'CREDIT_REFUND',
+          amountDelta: res.creditCost,
+          creditBucket:
+            res.rewardDeducted > 0 && res.purchasedDeducted > 0
+              ? 'MIXED'
+              : res.rewardDeducted > 0
+                ? 'REWARD'
+                : 'PURCHASED',
+          balanceAfter: updatedWallet.availableCredits,
+          source: `refund:${res.featureType}`,
+          referenceId: res.jobId,
+          createdAtMs: params.nowMs,
+        } satisfies WalletTransaction);
+      }
+
+      return { reservation: refunded, wallet: updatedWallet };
+    });
+  }
 }
 
 export class InMemoryUmeStore implements UmeStore {
@@ -415,7 +1097,10 @@ export class InMemoryUmeStore implements UmeStore {
     ...DefaultMonetizationConfig,
     subscriptionProducts: { ...DefaultMonetizationConfig.subscriptionProducts },
     iapProducts: { ...DefaultMonetizationConfig.iapProducts },
+    videoStudioCosts: { ...DefaultVideoStudioCosts },
   };
+  private reservations = new Map<string, VideoCreditReservation>();
+  private dailyVideoUsage = new Map<string, number>();
   private admins = new Map<string, AdminUserRecord>();
   private wallets = new Map<string, UserWallet>();
   private walletTxs = new Map<string, WalletTransaction>();
@@ -649,6 +1334,470 @@ export class InMemoryUmeStore implements UmeStore {
     return Array.from(this.wallets.values())
       .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
       .slice(0, limit);
+  }
+
+  async claimAndCreditRewardTransaction(params: {
+    nonce: string;
+    userId: string;
+    adUnitId: string;
+    ssvTransactionId?: string;
+    nowMs: number;
+    dailyCap: number;
+    startOfDayMs: number;
+    txId: string;
+  }): Promise<{
+    reward: RewardTransaction;
+    wallet: UserWallet;
+    transaction: WalletTransaction;
+  }> {
+    let pending: RewardTransaction | undefined;
+    for (const r of this.rewards.values()) {
+      if (r.nonce === params.nonce) {
+        pending = r;
+        break;
+      }
+    }
+    if (!pending) {
+      throw new UmeServiceError(404, 'NONCE_NOT_FOUND', 'Reward verification nonce not found.');
+    }
+    if (pending.userId !== params.userId) {
+      throw new UmeServiceError(403, 'PERMISSION_DENIED', 'Reward nonce does not belong to this user.');
+    }
+    if (pending.status !== 'PENDING') {
+      throw new UmeServiceError(409, 'DUPLICATE_REWARD', 'Reward nonce has already been processed.');
+    }
+    if (params.nowMs - pending.createdAtMs > 15 * 60 * 1000) {
+      this.rewards.set(pending.rewardId, { ...pending, status: 'REJECTED' });
+      throw new UmeServiceError(410, 'NONCE_EXPIRED', 'Reward nonce expired before completion.');
+    }
+    if (params.ssvTransactionId) {
+      for (const r of this.rewards.values()) {
+        if (r.ssvTransactionId === params.ssvTransactionId && r.rewardId !== pending.rewardId) {
+          throw new UmeServiceError(409, 'DUPLICATE_SSV_TRANSACTION', 'Duplicate AdMob SSV transaction ID.');
+        }
+      }
+    }
+    let todayCount = 0;
+    for (const r of this.rewards.values()) {
+      if (r.userId === params.userId && r.status === 'VERIFIED' && r.verifiedAtMs >= params.startOfDayMs) {
+        todayCount++;
+      }
+    }
+    if (todayCount >= params.dailyCap) {
+      throw new UmeServiceError(429, 'DAILY_REWARD_CAP_REACHED', 'Daily rewarded ad cap exceeded.');
+    }
+
+    const existingWallet = this.wallets.get(params.userId) ?? makeDefaultWallet(params.userId, params.nowMs);
+    const verifiedReward: RewardTransaction = {
+      ...pending,
+      ssvTransactionId: params.ssvTransactionId ?? '',
+      adUnitId: params.adUnitId,
+      status: 'VERIFIED',
+      verificationMethod: params.ssvTransactionId ? 'ADMOB_SSV_ECDSA' : 'SIGNED_NONCE_COMPLETION',
+      verifiedAtMs: params.nowMs,
+    };
+
+    const updatedWallet: UserWallet = {
+      ...existingWallet,
+      availableCredits: existingWallet.availableCredits + verifiedReward.rewardAmount,
+      rewardCredits: existingWallet.rewardCredits + verifiedReward.rewardAmount,
+      lifetimeEarnedCredits: existingWallet.lifetimeEarnedCredits + verifiedReward.rewardAmount,
+      updatedAtMs: params.nowMs,
+    };
+
+    const tx: WalletTransaction = {
+      txId: params.txId,
+      userId: params.userId,
+      type: 'REWARD_CREDIT',
+      amountDelta: verifiedReward.rewardAmount,
+      creditBucket: 'REWARD',
+      balanceAfter: updatedWallet.availableCredits,
+      source: 'admob_rewarded_video',
+      referenceId: verifiedReward.rewardId,
+      createdAtMs: params.nowMs,
+    };
+
+    this.rewards.set(verifiedReward.rewardId, verifiedReward);
+    this.wallets.set(params.userId, updatedWallet);
+    this.walletTxs.set(tx.txId, tx);
+
+    return { reward: { ...verifiedReward }, wallet: { ...updatedWallet }, transaction: { ...tx } };
+  }
+
+  async recordPlayPurchaseTransaction(params: {
+    userId: string;
+    tokenHash: string;
+    purchase: PurchaseTransaction;
+    subscriptionUpdate?: UserSubscription;
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    purchase: PurchaseTransaction;
+    wallet: UserWallet;
+    subscription: UserSubscription;
+  }> {
+    for (const p of this.purchases.values()) {
+      if (p.purchaseTokenHash === params.tokenHash) {
+        throw new UmeServiceError(
+          409,
+          'DUPLICATE_PURCHASE',
+          'Purchase token has already been verified and recorded.'
+        );
+      }
+    }
+
+    const existingWallet = this.wallets.get(params.userId) ?? makeDefaultWallet(params.userId, params.nowMs);
+    const existingSub =
+      this.subscriptions.get(params.userId) ?? makeDefaultSubscription(params.userId, params.nowMs);
+
+    const updatedWallet: UserWallet = {
+      ...existingWallet,
+      availableCredits: existingWallet.availableCredits + params.purchase.creditsGranted,
+      purchasedCredits: existingWallet.purchasedCredits + params.purchase.creditsGranted,
+      lifetimeEarnedCredits: existingWallet.lifetimeEarnedCredits + params.purchase.creditsGranted,
+      updatedAtMs: params.nowMs,
+    };
+
+    const nextSub = params.subscriptionUpdate
+      ? { ...params.subscriptionUpdate }
+      : { ...existingSub };
+
+    this.purchases.set(params.tokenHash, { ...params.purchase });
+    this.wallets.set(params.userId, updatedWallet);
+    this.subscriptions.set(params.userId, nextSub);
+    this.walletTxs.set(params.txId, {
+      txId: params.txId,
+      userId: params.userId,
+      type: 'PURCHASE_CREDIT',
+      amountDelta: params.purchase.creditsGranted,
+      creditBucket: 'PURCHASED',
+      balanceAfter: updatedWallet.availableCredits,
+      source: `play_${params.purchase.productType.toLowerCase()}_${params.purchase.productId}`,
+      referenceId: params.purchase.txId,
+      createdAtMs: params.nowMs,
+    });
+
+    return {
+      purchase: { ...params.purchase },
+      wallet: { ...updatedWallet },
+      subscription: { ...nextSub },
+    };
+  }
+
+  async consumeAiUsageTransaction(params: {
+    userId: string;
+    featureType: string;
+    creditCost: number;
+    dateKey: string;
+    dailyLimit: number;
+    planTier: UserSubscription['planTier'];
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    allowed: boolean;
+    remainingToday: number;
+    dailyLimit: number;
+    wallet: UserWallet;
+    planTier: UserSubscription['planTier'];
+    reason: string;
+  }> {
+    const wallet = this.wallets.get(params.userId) ?? makeDefaultWallet(params.userId, params.nowMs);
+    if (!this.wallets.has(params.userId)) {
+      this.wallets.set(params.userId, wallet);
+    }
+    const usageKey = `${params.userId}_${params.dateKey}`;
+    const usedToday = this.dailyUsage.get(usageKey)?.generationsUsed ?? 0;
+
+    if (usedToday >= params.dailyLimit) {
+      return {
+        allowed: false,
+        remainingToday: 0,
+        dailyLimit: params.dailyLimit,
+        wallet: { ...wallet },
+        planTier: params.planTier,
+        reason: `Daily ${params.planTier} limit (${params.dailyLimit}) reached. Upgrade your plan or retry tomorrow.`,
+      };
+    }
+
+    if (wallet.availableCredits < params.creditCost) {
+      return {
+        allowed: false,
+        remainingToday: Math.max(0, params.dailyLimit - usedToday),
+        dailyLimit: params.dailyLimit,
+        wallet: { ...wallet },
+        planTier: params.planTier,
+        reason: `Insufficient credits (${wallet.availableCredits} available, ${params.creditCost} needed). Watch a rewarded ad or top up credits.`,
+      };
+    }
+
+    const rewardDebit = Math.min(wallet.rewardCredits, params.creditCost);
+    const purchasedDebit = params.creditCost - rewardDebit;
+    const updatedWallet: UserWallet = {
+      ...wallet,
+      availableCredits: wallet.availableCredits - params.creditCost,
+      rewardCredits: wallet.rewardCredits - rewardDebit,
+      purchasedCredits: wallet.purchasedCredits - purchasedDebit,
+      lifetimeSpentCredits: wallet.lifetimeSpentCredits + params.creditCost,
+      updatedAtMs: params.nowMs,
+    };
+
+    const creditBucket: WalletTransaction['creditBucket'] =
+      rewardDebit > 0 && purchasedDebit > 0
+        ? 'MIXED'
+        : rewardDebit > 0
+          ? 'REWARD'
+          : 'PURCHASED';
+
+    this.wallets.set(params.userId, updatedWallet);
+    this.walletTxs.set(params.txId, {
+      txId: params.txId,
+      userId: params.userId,
+      type: 'USAGE_DEBIT',
+      amountDelta: -params.creditCost,
+      creditBucket,
+      balanceAfter: updatedWallet.availableCredits,
+      source: params.featureType,
+      referenceId: `use_${params.dateKey}_${usedToday + 1}`,
+      createdAtMs: params.nowMs,
+    });
+    this.dailyUsage.set(usageKey, {
+      userId: params.userId,
+      dateKey: params.dateKey,
+      generationsUsed: usedToday + 1,
+      lastFeatureType: params.featureType,
+      updatedAtMs: params.nowMs,
+    });
+
+    return {
+      allowed: true,
+      remainingToday: Math.max(0, params.dailyLimit - (usedToday + 1)),
+      dailyLimit: params.dailyLimit,
+      wallet: { ...updatedWallet },
+      planTier: params.planTier,
+      reason: 'Approved',
+    };
+  }
+
+  async getDailyVideoUsageCount(userId: string, dateKey: string): Promise<number> {
+    return this.dailyVideoUsage.get(`${userId}_${dateKey}`) ?? 0;
+  }
+
+  async reserveCreditsForJob(params: {
+    userId: string;
+    jobId: string;
+    reservationId: string;
+    idempotencyKey: string;
+    featureType: string;
+    creditCost: number;
+    dateKey: string;
+    dailyVideoLimit: number;
+    planTier: UserSubscription['planTier'];
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    reservation: VideoCreditReservation;
+    wallet: UserWallet;
+    alreadyExisted: boolean;
+  }> {
+    const idemDocId = `${params.userId}_${params.idempotencyKey}`;
+    const existing = this.reservations.get(idemDocId);
+    const wallet = this.wallets.get(params.userId) ?? makeDefaultWallet(params.userId, params.nowMs);
+    if (!this.wallets.has(params.userId)) {
+      this.wallets.set(params.userId, wallet);
+    }
+
+    if (existing) {
+      return { reservation: { ...existing }, wallet: { ...wallet }, alreadyExisted: true };
+    }
+
+    const usageKey = `${params.userId}_${params.dateKey}`;
+    const usedVideosToday = this.dailyVideoUsage.get(usageKey) ?? 0;
+    if (params.dailyVideoLimit <= 0 || usedVideosToday >= params.dailyVideoLimit) {
+      throw new UmeServiceError(
+        429,
+        'DAILY_VIDEO_LIMIT_REACHED',
+        `Daily ${params.planTier} video generation limit (${params.dailyVideoLimit}) reached.`
+      );
+    }
+
+    if (wallet.availableCredits < params.creditCost) {
+      throw new UmeServiceError(
+        402,
+        'INSUFFICIENT_CREDITS',
+        `Insufficient credits (${wallet.availableCredits} available, ${params.creditCost} required). Watch a rewarded ad or purchase a credit pack.`
+      );
+    }
+
+    const rewardDeducted = Math.min(wallet.rewardCredits, params.creditCost);
+    const purchasedDeducted = params.creditCost - rewardDeducted;
+    const updatedWallet: UserWallet = {
+      ...wallet,
+      availableCredits: wallet.availableCredits - params.creditCost,
+      rewardCredits: wallet.rewardCredits - rewardDeducted,
+      purchasedCredits: wallet.purchasedCredits - purchasedDeducted,
+      lifetimeSpentCredits: wallet.lifetimeSpentCredits + params.creditCost,
+      updatedAtMs: params.nowMs,
+    };
+
+    const reservation: VideoCreditReservation = {
+      reservationId: idemDocId,
+      userId: params.userId,
+      jobId: params.jobId,
+      idempotencyKey: params.idempotencyKey,
+      featureType: params.featureType,
+      dateKey: params.dateKey,
+      creditCost: params.creditCost,
+      rewardDeducted,
+      purchasedDeducted,
+      status: params.creditCost === 0 ? 'SETTLED' : 'RESERVED',
+      reason: 'Reserved prior to video/media processing',
+      createdAtMs: params.nowMs,
+      resolvedAtMs: params.creditCost === 0 ? params.nowMs : 0,
+    };
+
+    this.wallets.set(params.userId, updatedWallet);
+    this.reservations.set(idemDocId, reservation);
+    this.dailyVideoUsage.set(usageKey, usedVideosToday + 1);
+
+    if (params.creditCost > 0) {
+      this.walletTxs.set(params.txId, {
+        txId: params.txId,
+        userId: params.userId,
+        type: 'CREDIT_RESERVATION',
+        amountDelta: -params.creditCost,
+        creditBucket:
+          rewardDeducted > 0 && purchasedDeducted > 0
+            ? 'MIXED'
+            : rewardDeducted > 0
+              ? 'REWARD'
+              : 'PURCHASED',
+        balanceAfter: updatedWallet.availableCredits,
+        source: params.featureType,
+        referenceId: params.jobId,
+        createdAtMs: params.nowMs,
+      });
+    }
+
+    return {
+      reservation: { ...reservation },
+      wallet: { ...updatedWallet },
+      alreadyExisted: false,
+    };
+  }
+
+  async settleCreditReservation(params: {
+    reservationId: string;
+    userId: string;
+    txId: string;
+    nowMs: number;
+  }): Promise<VideoCreditReservation> {
+    const existing = this.reservations.get(params.reservationId);
+    if (!existing) {
+      throw new UmeServiceError(404, 'RESERVATION_NOT_FOUND', 'Credit reservation not found.');
+    }
+    if (existing.userId !== params.userId) {
+      throw new UmeServiceError(403, 'PERMISSION_DENIED', 'Reservation belongs to another user.');
+    }
+    if (existing.status !== 'RESERVED') {
+      return { ...existing };
+    }
+    const settled: VideoCreditReservation = {
+      ...existing,
+      status: 'SETTLED',
+      reason: 'Completed and settled',
+      resolvedAtMs: params.nowMs,
+    };
+    this.reservations.set(params.reservationId, settled);
+
+    const wallet = this.wallets.get(params.userId);
+    if (existing.creditCost > 0) {
+      this.walletTxs.set(params.txId, {
+        txId: params.txId,
+        userId: params.userId,
+        type: 'CREDIT_SETTLEMENT',
+        amountDelta: 0,
+        creditBucket:
+          existing.rewardDeducted > 0 && existing.purchasedDeducted > 0
+            ? 'MIXED'
+            : existing.rewardDeducted > 0
+              ? 'REWARD'
+              : 'PURCHASED',
+        balanceAfter: wallet?.availableCredits ?? 0,
+        source: existing.featureType,
+        referenceId: existing.jobId,
+        createdAtMs: params.nowMs,
+      });
+    }
+    return { ...settled };
+  }
+
+  async refundCreditReservation(params: {
+    reservationId: string;
+    userId: string;
+    reason: string;
+    txId: string;
+    nowMs: number;
+  }): Promise<{
+    reservation: VideoCreditReservation;
+    wallet: UserWallet;
+  }> {
+    const existing = this.reservations.get(params.reservationId);
+    if (!existing) {
+      throw new UmeServiceError(404, 'RESERVATION_NOT_FOUND', 'Credit reservation not found.');
+    }
+    if (existing.userId !== params.userId) {
+      throw new UmeServiceError(403, 'PERMISSION_DENIED', 'Reservation belongs to another user.');
+    }
+    const wallet = this.wallets.get(params.userId) ?? makeDefaultWallet(params.userId, params.nowMs);
+    if (existing.status === 'REFUNDED') {
+      return { reservation: { ...existing }, wallet: { ...wallet } };
+    }
+
+    const updatedWallet: UserWallet = {
+      ...wallet,
+      availableCredits: wallet.availableCredits + existing.creditCost,
+      rewardCredits: wallet.rewardCredits + existing.rewardDeducted,
+      purchasedCredits: wallet.purchasedCredits + existing.purchasedDeducted,
+      lifetimeSpentCredits: Math.max(0, wallet.lifetimeSpentCredits - existing.creditCost),
+      updatedAtMs: params.nowMs,
+    };
+
+    const refunded: VideoCreditReservation = {
+      ...existing,
+      status: 'REFUNDED',
+      reason: params.reason.slice(0, 240),
+      resolvedAtMs: params.nowMs,
+    };
+
+    const usageKey = `${params.userId}_${existing.dateKey}`;
+    const used = this.dailyVideoUsage.get(usageKey) ?? 0;
+    if (used > 0) {
+      this.dailyVideoUsage.set(usageKey, used - 1);
+    }
+
+    this.wallets.set(params.userId, updatedWallet);
+    this.reservations.set(params.reservationId, refunded);
+
+    if (existing.creditCost > 0) {
+      this.walletTxs.set(params.txId, {
+        txId: params.txId,
+        userId: params.userId,
+        type: 'CREDIT_REFUND',
+        amountDelta: existing.creditCost,
+        creditBucket:
+          existing.rewardDeducted > 0 && existing.purchasedDeducted > 0
+            ? 'MIXED'
+            : existing.rewardDeducted > 0
+              ? 'REWARD'
+              : 'PURCHASED',
+        balanceAfter: updatedWallet.availableCredits,
+        source: `refund:${existing.featureType}`,
+        referenceId: existing.jobId,
+        createdAtMs: params.nowMs,
+      });
+    }
+
+    return { reservation: { ...refunded }, wallet: { ...updatedWallet } };
   }
 }
 

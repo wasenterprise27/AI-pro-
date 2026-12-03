@@ -235,6 +235,24 @@ object UmeAdMobController {
         onSuccess: (UmeWallet, Int) -> Unit,
         onFailure: (String) -> Unit
     ) {
+        showVerifiedRewardedAdWithNonce(
+            activity = activity,
+            config = config,
+            onSuccess = { _, _, wallet, rewardAmount -> onSuccess(wallet, rewardAmount) },
+            onFailure = onFailure
+        )
+    }
+
+    /**
+     * Variant returning verified (nonce, adUnitId, wallet, rewardAmount) so callers such as
+     * Artist Music Rewarded-Ad Downloads can claim single-use server download entitlements.
+     */
+    fun showVerifiedRewardedAdWithNonce(
+        activity: Activity,
+        config: UmeMonetizationConfig,
+        onSuccess: (nonce: String, adUnitId: String, wallet: UmeWallet, rewardAmount: Int) -> Unit,
+        onFailure: (String) -> Unit
+    ) {
         if (!config.monetizationEnabled) {
             onFailure("Rewarded ads are currently paused by the administrator.")
             return
@@ -276,7 +294,7 @@ object UmeAdMobController {
                                     _isRewardedReady.value = false
                                     preloadRewardedAd(activity, config)
                                     if (!rewardCompleted) {
-                                        onFailure("Video closed before completion. Watch the full ad to earn credits.")
+                                        onFailure("Video closed before completion. Watch the full ad to earn rewards.")
                                     }
                                 }
 
@@ -313,7 +331,7 @@ object UmeAdMobController {
                                         is UmeApiResult.Success -> {
                                             val (wallet, rewardTx) = verifyRes.data
                                             activity.runOnUiThread {
-                                                onSuccess(wallet, rewardTx.rewardAmount)
+                                                onSuccess(nonce, unitId, wallet, rewardTx.rewardAmount)
                                             }
                                         }
                                         is UmeApiResult.Error -> {

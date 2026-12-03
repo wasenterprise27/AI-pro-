@@ -148,6 +148,21 @@ data class UmeIapProductsConfig(
     val businessPassProductId: String = "business_creator_pass"
 )
 
+data class UmeVideoStudioCosts(
+    val textToVideoCredits: Int = 10,
+    val imageToVideoCredits: Int = 12,
+    val scriptToVideoCredits: Int = 12,
+    val productToVideoCredits: Int = 12,
+    val advertisementToVideoCredits: Int = 15,
+    val storyToVideoCredits: Int = 12,
+    val storyboardDirectorCredits: Int = 3,
+    val voiceoverSynthesisCredits: Int = 2,
+    val projectExportCredits: Int = 0,
+    val freeDailyVideoLimit: Int = 2,
+    val proDailyVideoLimit: Int = 30,
+    val businessDailyVideoLimit: Int = 200
+)
+
 data class UmeMonetizationConfig(
     val monetizationEnabled: Boolean = true,
     val adTestModeEnabled: Boolean = true,
@@ -168,6 +183,7 @@ data class UmeMonetizationConfig(
     val subscriptionProducts: UmeSubscriptionProductsConfig = UmeSubscriptionProductsConfig(),
     val iapProducts: UmeIapProductsConfig = UmeIapProductsConfig(),
     val amazonAffiliateTag: String = "",
+    val videoStudioCosts: UmeVideoStudioCosts = UmeVideoStudioCosts(),
     val updatedAtMs: Long = 0L,
     val updatedByUid: String = ""
 )

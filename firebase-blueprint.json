@@ -197,6 +197,7 @@
         "proDailyAiLimit": { "type": "number" },
         "businessDailyAiLimit": { "type": "number" },
         "amazonAffiliateTag": { "type": "string" },
+        "videoStudioCosts": { "type": "object" },
         "updatedAtMs": { "type": "number" },
         "updatedByUid": { "type": "string" }
       }
@@ -232,13 +233,283 @@
     },
     "usage_daily": {
       "path": "usage_daily/{docId}",
-      "description": "Per-user daily AI generation quota tracking",
+      "description": "Per-user daily AI generation and video generation quota tracking",
       "fields": {
         "userId": { "type": "string" },
         "dateKey": { "type": "string" },
         "generationsUsed": { "type": "number" },
+        "videoGenerationsUsed": { "type": "number" },
         "lastFeatureType": { "type": "string" },
         "updatedAtMs": { "type": "number" }
+      }
+    },
+    "video_provider_configs": {
+      "path": "video_provider_configs/{providerId}",
+      "description": "Admin-managed non-secret video and TTS provider configuration",
+      "fields": {
+        "providerId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "modelName": { "type": "string" },
+        "region": { "type": "string" },
+        "gcpProjectId": { "type": "string" },
+        "apiBaseUrl": { "type": "string" },
+        "updatedAtMs": { "type": "number" },
+        "updatedByUid": { "type": "string" }
+      }
+    },
+    "video_provider_secrets": {
+      "path": "video_provider_secrets/{providerId}",
+      "description": "Server-only API keys for video/TTS providers (never readable by clients)",
+      "fields": {
+        "providerId": { "type": "string" },
+        "apiKey": { "type": "string" },
+        "keyHint": { "type": "string" },
+        "updatedAtMs": { "type": "number" },
+        "updatedByUid": { "type": "string" }
+      }
+    },
+    "video_provider_usage": {
+      "path": "video_provider_usage/{statId}",
+      "description": "Daily per-provider video job and credit settlement metrics",
+      "fields": {
+        "statId": { "type": "string" },
+        "providerId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "jobsCreated": { "type": "number" },
+        "jobsSucceeded": { "type": "number" },
+        "jobsFailed": { "type": "number" },
+        "creditsSettled": { "type": "number" },
+        "creditsRefunded": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      }
+    },
+    "video_credit_reservations": {
+      "path": "video_credit_reservations/{reservationId}",
+      "description": "Server-side atomic credit reservations and refund state for async video/TTS jobs",
+      "fields": {
+        "reservationId": { "type": "string" },
+        "userId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "jobId": { "type": "string" },
+        "featureType": { "type": "string" },
+        "creditsReserved": { "type": "number" },
+        "rewardDeducted": { "type": "number" },
+        "purchasedDeducted": { "type": "number" },
+        "status": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      }
+    },
+    "video_storyboards": {
+      "path": "video_storyboards/{storyboardId}",
+      "description": "User-authored and AI Director generated multi-scene video storyboards",
+      "fields": {
+        "storyboardId": { "type": "string" },
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "topic": { "type": "string" },
+        "platform": { "type": "string" },
+        "tone": { "type": "string" },
+        "hook": { "type": "string" },
+        "callToAction": { "type": "string" },
+        "visualStyle": { "type": "string" },
+        "approved": { "type": "boolean" },
+        "approvedAtMs": { "type": "number" },
+        "scenes": { "type": "array" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      }
+    },
+    "video_jobs": {
+      "path": "video_jobs/{jobId}",
+      "description": "Server-tracked asynchronous video generation jobs across workflows and providers",
+      "fields": {
+        "jobId": { "type": "string" },
+        "userId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "workflow": { "type": "string" },
+        "providerId": { "type": "string" },
+        "status": { "type": "string" },
+        "prompt": { "type": "string" },
+        "negativePrompt": { "type": "string" },
+        "style": { "type": "string" },
+        "aspectRatio": { "type": "string" },
+        "durationSeconds": { "type": "number" },
+        "qualityTier": { "type": "string" },
+        "storyboardId": { "type": "string" },
+        "creditsReserved": { "type": "number" },
+        "reservationId": { "type": "string" },
+        "upstreamOperationName": { "type": "string" },
+        "outputVideoUrl": { "type": "string" },
+        "outputMimeType": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "completedAtMs": { "type": "number" }
+      }
+    },
+    "video_projects": {
+      "path": "video_projects/{projectId}",
+      "description": "User saved video projects, editor timelines, and voiceover metadata",
+      "fields": {
+        "projectId": { "type": "string" },
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "folderId": { "type": "string" },
+        "workflow": { "type": "string" },
+        "aspectRatio": { "type": "string" },
+        "durationSeconds": { "type": "number" },
+        "status": { "type": "string" },
+        "sourceJobId": { "type": "string" },
+        "storyboardId": { "type": "string" },
+        "videoUrl": { "type": "string" },
+        "thumbnailUrl": { "type": "string" },
+        "editorTimelineJson": { "type": "string" },
+        "voiceoverText": { "type": "string" },
+        "tags": { "type": "array" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      }
+    },
+    "video_folders": {
+      "path": "video_folders/{folderId}",
+      "description": "User-created project folders for organizing video assets",
+      "fields": {
+        "folderId": { "type": "string" },
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "createdAtMs": { "type": "number" }
+      }
+    },
+    "video_reported_content": {
+      "path": "video_reported_content/{reportId}",
+      "description": "User-submitted safety or quality reports for moderation by admins",
+      "fields": {
+        "reportId": { "type": "string" },
+        "userId": { "type": "string" },
+        "jobId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAtMs": { "type": "number" },
+        "reviewedAtMs": { "type": "number" },
+        "reviewedByUid": { "type": "string" }
+      }
+    },
+    "royalty_settings": {
+      "path": "royalty_settings/{docId}",
+      "description": "Global platform splits for Ad Revenue Pool (default 70/30) and Paid Downloads (default 80/20), minimum withdrawal, and anti-fraud thresholds",
+      "fields": {
+        "settingsId": { "type": "string" },
+        "adRevenueArtistPoolPct": { "type": "number" },
+        "adRevenuePlatformPct": { "type": "number" },
+        "paidDownloadArtistPct": { "type": "number" },
+        "paidDownloadPlatformPct": { "type": "number" },
+        "estimatedStoreFeePct": { "type": "number" },
+        "estimatedTaxReservePct": { "type": "number" },
+        "minimumWithdrawalUsd": { "type": "number" },
+        "requireVerifiedPayoutAccount": { "type": "boolean" },
+        "minValidStreamSeconds": { "type": "number" },
+        "streamDedupeWindowSeconds": { "type": "number" },
+        "maxDailyStreamsPerUserPerTrack": { "type": "number" }
+      }
+    },
+    "artist_applications": {
+      "path": "artist_applications/{appId}",
+      "description": "Artist onboarding and distribution-rights verification requests reviewed by admins",
+      "fields": {
+        "applicationId": { "type": "string" },
+        "userId": { "type": "string" },
+        "stageName": { "type": "string" },
+        "status": { "type": "string" },
+        "distributionRightsConfirmed": { "type": "boolean" },
+        "createdAtMs": { "type": "number" }
+      }
+    },
+    "artist_profiles": {
+      "path": "artist_profiles/{artistId}",
+      "description": "Approved or suspended artist profiles and stream/follower aggregates",
+      "fields": {
+        "artistId": { "type": "string" },
+        "stageName": { "type": "string" },
+        "status": { "type": "string" },
+        "followersCount": { "type": "number" },
+        "totalValidStreams": { "type": "number" },
+        "totalEligibleDownloads": { "type": "number" }
+      }
+    },
+    "music_tracks": {
+      "path": "music_tracks/{trackId}",
+      "description": "Uploaded audio metadata, SHA-256 duplicate fingerprint, processing stage, and access rule (FREE, REWARDED_AD, PAID)",
+      "fields": {
+        "trackId": { "type": "string" },
+        "artistId": { "type": "string" },
+        "title": { "type": "string" },
+        "genre": { "type": "string" },
+        "accessRule": { "type": "string" },
+        "priceUsd": { "type": "number" },
+        "playProductId": { "type": "string" },
+        "audioSha256": { "type": "string" },
+        "processingStatus": { "type": "string" },
+        "moderationStatus": { "type": "string" }
+      }
+    },
+    "music_media_blobs": {
+      "path": "music_media_blobs/{trackId}",
+      "description": "Server-only protected audio and cover art binaries served via msStreamAudio, msDownloadAudio, and msGetArtwork",
+      "fields": {
+        "trackId": { "type": "string" },
+        "userId": { "type": "string" },
+        "audioContentType": { "type": "string" },
+        "artworkContentType": { "type": "string" }
+      }
+    },
+    "music_entitlements": {
+      "path": "music_entitlements/{entitlementId}",
+      "description": "Verified download entitlements (FREE, REWARDED_AD, PAID_PURCHASE) revocable on refund/chargeback",
+      "fields": {
+        "entitlementId": { "type": "string" },
+        "userId": { "type": "string" },
+        "targetId": { "type": "string" },
+        "grantSource": { "type": "string" },
+        "active": { "type": "boolean" }
+      }
+    },
+    "artist_wallets": {
+      "path": "artist_wallets/{artistId}",
+      "description": "Server-managed real-money artist earnings wallet broken down by source",
+      "fields": {
+        "artistId": { "type": "string" },
+        "pendingEarningsUsd": { "type": "number" },
+        "availableBalanceUsd": { "type": "number" },
+        "paidEarningsUsd": { "type": "number" },
+        "totalAdRevenueUsd": { "type": "number" },
+        "totalPaidDownloadUsd": { "type": "number" }
+      }
+    },
+    "ad_revenue_pools": {
+      "path": "ad_revenue_pools/{poolId}",
+      "description": "Verified AdMob revenue pool distributions allocated pro-rata across eligible downloads",
+      "fields": {
+        "poolId": { "type": "string" },
+        "periodKey": { "type": "string" },
+        "verifiedAdMobRevenueUsd": { "type": "number" },
+        "artistPoolTotalUsd": { "type": "number" },
+        "totalEligibleDownloads": { "type": "number" }
+      }
+    },
+    "withdrawal_requests": {
+      "path": "withdrawal_requests/{withdrawalId}",
+      "description": "Artist withdrawal requests requiring server payout-provider settlement confirmation before PAID",
+      "fields": {
+        "withdrawalId": { "type": "string" },
+        "artistId": { "type": "string" },
+        "amountUsd": { "type": "number" },
+        "status": { "type": "string" },
+        "providerConfirmed": { "type": "boolean" }
       }
     }
   }

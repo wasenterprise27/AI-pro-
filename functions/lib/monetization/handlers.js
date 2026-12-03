@@ -44,15 +44,7 @@ const admobSsvVerifier_1 = require("./admobSsvVerifier");
 const playVerifier_1 = require("./playVerifier");
 const store_1 = require("./store");
 const types_1 = require("./types");
-class UmeServiceError extends Error {
-    constructor(statusCode, code, message) {
-        super(message);
-        this.statusCode = statusCode;
-        this.code = code;
-        this.name = 'UmeServiceError';
-    }
-}
-exports.UmeServiceError = UmeServiceError;
+Object.defineProperty(exports, "UmeServiceError", { enumerable: true, get: function () { return types_1.UmeServiceError; } });
 const EXPECTED_PACKAGE_NAME = 'com.aistudio.contentgenai.vyrkzp';
 function getConfiguredAdminEmails() {
     const raw = process.env.UME_ADMIN_EMAILS ?? 'stephenampangwapyalenge@gmail.com';
@@ -83,7 +75,7 @@ function hashToken(rawToken) {
 }
 function requireAuth(auth) {
     if (!auth || !auth.uid) {
-        throw new UmeServiceError(401, 'UNAUTHENTICATED', 'Authentication is required.');
+        throw new types_1.UmeServiceError(401, 'UNAUTHENTICATED', 'Authentication is required.');
     }
     return auth;
 }
@@ -101,7 +93,7 @@ async function assertAdminAccess(store, auth) {
     const authed = requireAuth(auth);
     const ok = await isAuthorizedAdmin(store, authed);
     if (!ok) {
-        throw new UmeServiceError(403, 'PERMISSION_DENIED', 'Administrator privileges are required to access monetization administration.');
+        throw new types_1.UmeServiceError(403, 'PERMISSION_DENIED', 'Administrator privileges are required to access monetization administration.');
     }
     return authed;
 }
@@ -180,17 +172,17 @@ class UmeMonetizationService {
         const auth = requireAuth(authInput);
         const parsed = types_1.IssueRewardNonceSchema.safeParse(rawBody);
         if (!parsed.success) {
-            throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid input');
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid input');
         }
         const config = await this.store.getConfig();
         if (!config.monetizationEnabled) {
-            throw new UmeServiceError(403, 'MONETIZATION_DISABLED', 'Monetization rewards are currently disabled.');
+            throw new types_1.UmeServiceError(403, 'MONETIZATION_DISABLED', 'Monetization rewards are currently disabled.');
         }
         const nowMs = Date.now();
         const { startOfDayMs } = getPeriodKeys(nowMs);
         const todayVerified = await this.store.countVerifiedRewardsForDay(auth.uid, startOfDayMs);
         if (todayVerified >= config.dailyRewardedAdCap) {
-            throw new UmeServiceError(429, 'DAILY_REWARD_CAP_REACHED', `Daily rewarded ad limit (${config.dailyRewardedAdCap}) reached. Come back tomorrow!`);
+            throw new types_1.UmeServiceError(429, 'DAILY_REWARD_CAP_REACHED', `Daily rewarded ad limit (${config.dailyRewardedAdCap}) reached. Come back tomorrow!`);
         }
         const nonce = crypto.randomBytes(18).toString('hex');
         const rewardId = `rew_${crypto.randomUUID()}`;
@@ -216,66 +208,28 @@ class UmeMonetizationService {
         const auth = requireAuth(authInput);
         const parsed = types_1.VerifyRewardedAdSchema.safeParse(rawBody);
         if (!parsed.success) {
-            throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid input');
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid input');
         }
         const input = parsed.data;
         if (!input.adPlaybackCompleted) {
-            throw new UmeServiceError(400, 'REWARD_NOT_EARNED', 'Rewarded ads only grant credits after full video playback completion (never on clicks).');
-        }
-        const pending = await this.store.getRewardByNonce(input.nonce);
-        if (!pending) {
-            throw new UmeServiceError(404, 'NONCE_NOT_FOUND', 'Reward verification nonce not found.');
-        }
-        if (pending.userId !== auth.uid) {
-            throw new UmeServiceError(403, 'PERMISSION_DENIED', 'Reward nonce does not belong to this user.');
-        }
-        if (pending.status !== 'PENDING') {
-            throw new UmeServiceError(409, 'DUPLICATE_REWARD', 'Reward nonce has already been processed.');
+            throw new types_1.UmeServiceError(400, 'REWARD_NOT_EARNED', 'Rewarded ads only grant credits after full video playback completion (never on clicks).');
         }
         const nowMs = Date.now();
-        if (nowMs - pending.createdAtMs > 15 * 60 * 1000) {
-            await this.store.saveRewardTransaction({ ...pending, status: 'REJECTED' });
-            throw new UmeServiceError(410, 'NONCE_EXPIRED', 'Reward nonce expired before completion.');
-        }
-        if (input.ssvTransactionId) {
-            const dupSsv = await this.store.getRewardBySsvTransactionId(input.ssvTransactionId);
-            if (dupSsv && dupSsv.rewardId !== pending.rewardId) {
-                throw new UmeServiceError(409, 'DUPLICATE_SSV_TRANSACTION', 'Duplicate AdMob SSV transaction ID.');
-            }
-        }
         const config = await this.store.getConfig();
-        const { startOfDayMs } = getPeriodKeys(nowMs);
-        const todayVerified = await this.store.countVerifiedRewardsForDay(auth.uid, startOfDayMs);
-        if (todayVerified >= config.dailyRewardedAdCap) {
-            throw new UmeServiceError(429, 'DAILY_REWARD_CAP_REACHED', 'Daily rewarded ad cap exceeded.');
+        if (!config.monetizationEnabled) {
+            throw new types_1.UmeServiceError(403, 'MONETIZATION_DISABLED', 'Monetization rewards are currently disabled.');
         }
-        const verifiedReward = {
-            ...pending,
-            ssvTransactionId: input.ssvTransactionId ?? '',
-            adUnitId: input.adUnitId,
-            status: 'VERIFIED',
-            verificationMethod: input.ssvTransactionId ? 'ADMOB_SSV_ECDSA' : 'SIGNED_NONCE_COMPLETION',
-            verifiedAtMs: nowMs,
-        };
-        const wallet = await this.store.getOrCreateWallet(auth.uid);
-        const updatedWallet = {
-            ...wallet,
-            availableCredits: wallet.availableCredits + verifiedReward.rewardAmount,
-            rewardCredits: wallet.rewardCredits + verifiedReward.rewardAmount,
-            lifetimeEarnedCredits: wallet.lifetimeEarnedCredits + verifiedReward.rewardAmount,
-            updatedAtMs: nowMs,
-        };
-        const tx = {
-            txId: `wtx_${crypto.randomUUID()}`,
+        const { startOfDayMs } = getPeriodKeys(nowMs);
+        const { reward: verifiedReward, wallet: updatedWallet, transaction: tx } = await this.store.claimAndCreditRewardTransaction({
+            nonce: input.nonce,
             userId: auth.uid,
-            type: 'REWARD_CREDIT',
-            amountDelta: verifiedReward.rewardAmount,
-            creditBucket: 'REWARD',
-            balanceAfter: updatedWallet.availableCredits,
-            source: 'admob_rewarded_video',
-            referenceId: verifiedReward.rewardId,
-            createdAtMs: nowMs,
-        };
+            adUnitId: input.adUnitId,
+            ssvTransactionId: input.ssvTransactionId,
+            nowMs,
+            dailyCap: config.dailyRewardedAdCap,
+            startOfDayMs,
+            txId: `wtx_${crypto.randomUUID()}`,
+        });
         const adEvent = {
             eventId: `adv_${crypto.randomUUID()}`,
             userId: auth.uid,
@@ -288,9 +242,6 @@ class UmeMonetizationService {
             createdAtMs: nowMs,
         };
         await Promise.all([
-            this.store.saveRewardTransaction(verifiedReward),
-            this.store.saveWallet(updatedWallet),
-            this.store.recordWalletTransaction(tx),
             this.store.saveAdvertisingEvent(adEvent),
             incrementAllPeriodReports(this.store, nowMs, {
                 rewardedCompletions: 1,
@@ -306,7 +257,7 @@ class UmeMonetizationService {
     async handleAdMobSsvCallback(rawQueryString) {
         const ssv = await (0, admobSsvVerifier_1.verifyAdMobSsvQuery)(rawQueryString, this.ssvKeyLookup);
         if (!ssv.valid || !ssv.transactionId) {
-            throw new UmeServiceError(403, 'INVALID_SSV_SIGNATURE', ssv.reason);
+            throw new types_1.UmeServiceError(403, 'INVALID_SSV_SIGNATURE', ssv.reason);
         }
         const existing = await this.store.getRewardBySsvTransactionId(ssv.transactionId);
         if (existing) {
@@ -375,16 +326,16 @@ class UmeMonetizationService {
         const auth = requireAuth(authInput);
         const parsed = types_1.VerifyPlayPurchaseSchema.safeParse(rawBody);
         if (!parsed.success) {
-            throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid purchase payload');
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid purchase payload');
         }
         const input = parsed.data;
         if (input.packageName !== EXPECTED_PACKAGE_NAME) {
-            throw new UmeServiceError(403, 'PACKAGE_MISMATCH', `Invalid package name ${input.packageName}. Expected ${EXPECTED_PACKAGE_NAME}.`);
+            throw new types_1.UmeServiceError(403, 'PACKAGE_MISMATCH', `Invalid package name ${input.packageName}. Expected ${EXPECTED_PACKAGE_NAME}.`);
         }
         const tokenHash = hashToken(input.purchaseToken);
         const existing = await this.store.getPurchaseByTokenHash(tokenHash);
         if (existing) {
-            throw new UmeServiceError(409, 'DUPLICATE_PURCHASE', 'Purchase token has already been verified and recorded.');
+            throw new types_1.UmeServiceError(409, 'DUPLICATE_PURCHASE', 'Purchase token has already been verified and recorded.');
         }
         const playCheck = await this.playVerifier({
             packageName: input.packageName,
@@ -393,63 +344,66 @@ class UmeMonetizationService {
             purchaseToken: input.purchaseToken,
         });
         if (playCheck.verifiedWithPlayApi && !playCheck.valid) {
-            throw new UmeServiceError(403, 'INVALID_PURCHASE', playCheck.reason);
+            throw new types_1.UmeServiceError(403, 'INVALID_PURCHASE', playCheck.reason);
         }
         const config = await this.store.getConfig();
         const nowMs = Date.now();
-        const wallet = await this.store.getOrCreateWallet(auth.uid);
-        let subscription = await this.store.getOrCreateSubscription(auth.uid);
         let creditsGranted = 0;
         let planGranted = 'NONE';
         let resolvedCycle = input.billingCycle;
-        if (input.productId === config.iapProducts.credits100ProductId || input.productId.includes('credits')) {
+        const normalizedProductId = input.productId.trim().toLowerCase();
+        if (input.productId === config.iapProducts.credits100ProductId || normalizedProductId.includes('credits')) {
             creditsGranted = 100;
-        }
-        else if (input.productId === config.iapProducts.proLifetimeProductId ||
-            input.productId === config.subscriptionProducts.proMonthlyProductId ||
-            input.productId === config.subscriptionProducts.proAnnualProductId ||
-            input.productId.toLowerCase().includes('pro')) {
-            planGranted = 'PRO';
-            if (resolvedCycle === 'NONE') {
-                resolvedCycle =
-                    input.productId === config.iapProducts.proLifetimeProductId
-                        ? 'LIFETIME'
-                        : input.productId === config.subscriptionProducts.proAnnualProductId
-                            ? 'ANNUAL'
-                            : 'MONTHLY';
-            }
-            creditsGranted = 250;
         }
         else if (input.productId === config.iapProducts.businessPassProductId ||
             input.productId === config.subscriptionProducts.businessMonthlyProductId ||
             input.productId === config.subscriptionProducts.businessAnnualProductId ||
-            input.productId.toLowerCase().includes('business')) {
+            normalizedProductId.includes('business') ||
+            normalizedProductId.includes('agency') ||
+            normalizedProductId.includes('enterprise') ||
+            normalizedProductId.includes('vip')) {
             planGranted = 'BUSINESS';
             if (resolvedCycle === 'NONE') {
                 resolvedCycle =
-                    input.productId === config.iapProducts.businessPassProductId
+                    input.productId === config.iapProducts.businessPassProductId || normalizedProductId.includes('lifetime')
                         ? 'LIFETIME'
-                        : input.productId === config.subscriptionProducts.businessAnnualProductId
+                        : input.productId === config.subscriptionProducts.businessAnnualProductId ||
+                            normalizedProductId.includes('annual') ||
+                            normalizedProductId.includes('year')
                             ? 'ANNUAL'
                             : 'MONTHLY';
             }
             creditsGranted = 1000;
         }
-        else {
-            throw new UmeServiceError(400, 'UNKNOWN_PRODUCT_ID', `Product ID "${input.productId}" is not configured in monetization_config.`);
+        else if (input.productId === config.iapProducts.proLifetimeProductId ||
+            input.productId === config.subscriptionProducts.proMonthlyProductId ||
+            input.productId === config.subscriptionProducts.proAnnualProductId ||
+            normalizedProductId.includes('pro') ||
+            input.productType === 'SUBS') {
+            // Any valid Play SUBS purchase unlocks Pro membership (with Annual/Monthly cycle inference)
+            // even if admin has not manually typed the SKU into monetization_config yet.
+            planGranted = 'PRO';
+            if (resolvedCycle === 'NONE') {
+                resolvedCycle =
+                    input.productId === config.iapProducts.proLifetimeProductId || normalizedProductId.includes('lifetime')
+                        ? 'LIFETIME'
+                        : input.productId === config.subscriptionProducts.proAnnualProductId ||
+                            normalizedProductId.includes('annual') ||
+                            normalizedProductId.includes('year')
+                            ? 'ANNUAL'
+                            : 'MONTHLY';
+            }
+            creditsGranted = 250;
         }
-        const updatedWallet = {
-            ...wallet,
-            availableCredits: wallet.availableCredits + creditsGranted,
-            purchasedCredits: wallet.purchasedCredits + creditsGranted,
-            lifetimeEarnedCredits: wallet.lifetimeEarnedCredits + creditsGranted,
-            updatedAtMs: nowMs,
-        };
+        else {
+            throw new types_1.UmeServiceError(400, 'UNKNOWN_PRODUCT_ID', `Product ID "${input.productId}" is not configured in monetization_config.`);
+        }
+        let subscriptionUpdate;
         if (planGranted !== 'NONE') {
             const expiryMs = playCheck.expiryTimeMs && playCheck.expiryTimeMs > 0
                 ? playCheck.expiryTimeMs
                 : nowMs + (0, playVerifier_1.inferCycleDurationMs)(resolvedCycle);
-            subscription = {
+            subscriptionUpdate = {
                 userId: auth.uid,
                 planTier: planGranted,
                 billingCycle: resolvedCycle,
@@ -460,7 +414,6 @@ class UmeMonetizationService {
                 lastVerifiedAtMs: nowMs,
                 purchaseTokenHash: tokenHash,
             };
-            await this.store.saveSubscription(subscription);
         }
         // Only count verified payment USD in revenue_reports when verified via Google Play API
         const verifiedUsd = playCheck.verifiedWithPlayApi
@@ -484,34 +437,27 @@ class UmeMonetizationService {
             verifiedAtMs: playCheck.verifiedWithPlayApi ? nowMs : 0,
             createdAtMs: nowMs,
         };
-        await Promise.all([
-            this.store.savePurchaseTransaction(purchase),
-            this.store.saveWallet(updatedWallet),
-            this.store.recordWalletTransaction({
-                txId: `wtx_${crypto.randomUUID()}`,
-                userId: auth.uid,
-                type: 'PURCHASE_CREDIT',
-                amountDelta: creditsGranted,
-                creditBucket: 'PURCHASED',
-                balanceAfter: updatedWallet.availableCredits,
-                source: `play_${input.productType.toLowerCase()}_${input.productId}`,
-                referenceId: purchase.txId,
-                createdAtMs: nowMs,
-            }),
-            incrementAllPeriodReports(this.store, nowMs, {
-                subscriptionPurchases: input.productType === 'SUBS' ? 1 : 0,
-                inAppPurchases: input.productType === 'INAPP' ? 1 : 0,
-                verifiedSubscriptionRevenueUsd: input.productType === 'SUBS' ? verifiedUsd : 0,
-                verifiedIapRevenueUsd: input.productType === 'INAPP' ? verifiedUsd : 0,
-            }),
-        ]);
-        return { purchase, wallet: updatedWallet, subscription };
+        const txResult = await this.store.recordPlayPurchaseTransaction({
+            userId: auth.uid,
+            tokenHash,
+            purchase,
+            subscriptionUpdate,
+            txId: `wtx_${crypto.randomUUID()}`,
+            nowMs,
+        });
+        await incrementAllPeriodReports(this.store, nowMs, {
+            subscriptionPurchases: input.productType === 'SUBS' ? 1 : 0,
+            inAppPurchases: input.productType === 'INAPP' ? 1 : 0,
+            verifiedSubscriptionRevenueUsd: input.productType === 'SUBS' ? verifiedUsd : 0,
+            verifiedIapRevenueUsd: input.productType === 'INAPP' ? verifiedUsd : 0,
+        });
+        return txResult;
     }
     async recordAdEvent(authInput, rawBody) {
         const auth = requireAuth(authInput);
         const parsed = types_1.RecordAdEventSchema.safeParse(rawBody);
         if (!parsed.success) {
-            throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid ad event');
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid ad event');
         }
         const input = parsed.data;
         const nowMs = Date.now();
@@ -546,95 +492,40 @@ class UmeMonetizationService {
         const auth = requireAuth(authInput);
         const parsed = types_1.CheckAndConsumeUsageSchema.safeParse(rawBody);
         if (!parsed.success) {
-            throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid usage check');
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid usage check');
         }
         const nowMs = Date.now();
         const config = await this.store.getConfig();
-        const wallet = await this.store.getOrCreateWallet(auth.uid);
         const rawSub = await this.store.getOrCreateSubscription(auth.uid);
         const sub = getEffectiveTierAndExpiry(rawSub, nowMs);
         if (sub.status !== rawSub.status || sub.planTier !== rawSub.planTier) {
             await this.store.saveSubscription(sub);
         }
         const keys = getPeriodKeys(nowMs);
-        const usage = await this.store.getDailyUsage(auth.uid, keys.dateKey);
-        const usedToday = usage?.generationsUsed ?? 0;
         const dailyLimit = getDailyLimitForTier(config, sub.planTier);
         const cost = parsed.data.creditCost;
-        if (usedToday >= dailyLimit) {
-            return {
-                allowed: false,
-                remainingToday: 0,
-                dailyLimit,
-                wallet,
-                planTier: sub.planTier,
-                reason: `Daily ${sub.planTier} limit (${dailyLimit}) reached. Upgrade your plan or retry tomorrow.`,
-            };
-        }
-        if (wallet.availableCredits < cost) {
-            return {
-                allowed: false,
-                remainingToday: Math.max(0, dailyLimit - usedToday),
-                dailyLimit,
-                wallet,
-                planTier: sub.planTier,
-                reason: `Insufficient credits (${wallet.availableCredits} available, ${cost} needed). Watch a rewarded ad or top up credits.`,
-            };
-        }
-        // Deduct rewardCredits first, then purchasedCredits
-        const rewardDebit = Math.min(wallet.rewardCredits, cost);
-        const purchasedDebit = cost - rewardDebit;
-        const updatedWallet = {
-            ...wallet,
-            availableCredits: wallet.availableCredits - cost,
-            rewardCredits: wallet.rewardCredits - rewardDebit,
-            purchasedCredits: wallet.purchasedCredits - purchasedDebit,
-            lifetimeSpentCredits: wallet.lifetimeSpentCredits + cost,
-            updatedAtMs: nowMs,
-        };
-        const creditBucket = rewardDebit > 0 && purchasedDebit > 0
-            ? 'MIXED'
-            : rewardDebit > 0
-                ? 'REWARD'
-                : 'PURCHASED';
-        await Promise.all([
-            this.store.saveWallet(updatedWallet),
-            this.store.recordWalletTransaction({
-                txId: `wtx_${crypto.randomUUID()}`,
-                userId: auth.uid,
-                type: 'USAGE_DEBIT',
-                amountDelta: -cost,
-                creditBucket,
-                balanceAfter: updatedWallet.availableCredits,
-                source: parsed.data.featureType,
-                referenceId: `use_${keys.dateKey}_${usedToday + 1}`,
-                createdAtMs: nowMs,
-            }),
-            this.store.saveDailyUsage({
-                userId: auth.uid,
-                dateKey: keys.dateKey,
-                generationsUsed: usedToday + 1,
-                lastFeatureType: parsed.data.featureType,
-                updatedAtMs: nowMs,
-            }),
-            incrementAllPeriodReports(this.store, nowMs, {
-                aiCreditsConsumed: cost,
-            }),
-        ]);
-        return {
-            allowed: true,
-            remainingToday: Math.max(0, dailyLimit - (usedToday + 1)),
+        const usageResult = await this.store.consumeAiUsageTransaction({
+            userId: auth.uid,
+            featureType: parsed.data.featureType,
+            creditCost: cost,
+            dateKey: keys.dateKey,
             dailyLimit,
-            wallet: updatedWallet,
             planTier: sub.planTier,
-            reason: 'Approved',
-        };
+            txId: `wtx_${crypto.randomUUID()}`,
+            nowMs,
+        });
+        if (usageResult.allowed) {
+            await incrementAllPeriodReports(this.store, nowMs, {
+                aiCreditsConsumed: cost,
+            });
+        }
+        return usageResult;
     }
     async createAffiliateCampaign(authInput, rawBody) {
         const auth = requireAuth(authInput);
         const parsed = types_1.CreateAffiliateCampaignSchema.safeParse(rawBody);
         if (!parsed.success) {
-            throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid campaign');
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid campaign');
         }
         const config = await this.store.getConfig();
         const tag = parsed.data.affiliateTag.trim() || config.amazonAffiliateTag.trim();
@@ -665,14 +556,14 @@ class UmeMonetizationService {
         const auth = requireAuth(authInput);
         const parsed = types_1.TrackAffiliateClickSchema.safeParse(rawBody);
         if (!parsed.success) {
-            throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid campaignId');
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid campaignId');
         }
         const campaign = await this.store.getAffiliateCampaign(parsed.data.campaignId);
         if (!campaign) {
-            throw new UmeServiceError(404, 'NOT_FOUND', 'Affiliate campaign not found.');
+            throw new types_1.UmeServiceError(404, 'NOT_FOUND', 'Affiliate campaign not found.');
         }
         if (campaign.userId !== auth.uid && !(await isAuthorizedAdmin(this.store, auth))) {
-            throw new UmeServiceError(403, 'PERMISSION_DENIED', 'Cannot modify another user campaign.');
+            throw new types_1.UmeServiceError(403, 'PERMISSION_DENIED', 'Cannot modify another user campaign.');
         }
         const nowMs = Date.now();
         const updated = {
@@ -698,11 +589,11 @@ class UmeMonetizationService {
         await assertAdminAccess(this.store, authInput);
         const parsed = types_1.AdminRecordAffiliateCommissionSchema.safeParse(rawBody);
         if (!parsed.success) {
-            throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid commission');
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid commission');
         }
         const campaign = await this.store.getAffiliateCampaign(parsed.data.campaignId);
         if (!campaign) {
-            throw new UmeServiceError(404, 'NOT_FOUND', 'Affiliate campaign not found.');
+            throw new types_1.UmeServiceError(404, 'NOT_FOUND', 'Affiliate campaign not found.');
         }
         const nowMs = Date.now();
         const updated = {
@@ -860,11 +751,13 @@ class UmeMonetizationService {
         const adminAuth = await assertAdminAccess(this.store, authInput);
         const parsed = types_1.UpdateMonetizationConfigSchema.safeParse(rawBody);
         if (!parsed.success) {
-            throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid config');
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid config');
         }
+        const existing = await this.store.getConfig();
         const updated = {
             configId: 'global',
             ...parsed.data,
+            videoStudioCosts: parsed.data.videoStudioCosts ?? existing.videoStudioCosts,
             updatedAtMs: Date.now(),
             updatedByUid: adminAuth.uid,
         };
@@ -875,7 +768,7 @@ class UmeMonetizationService {
         const adminAuth = await assertAdminAccess(this.store, authInput);
         const parsed = types_1.AdminAdjustUserSchema.safeParse(rawBody);
         if (!parsed.success) {
-            throw new UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid adjustment');
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid adjustment');
         }
         const { targetUserId, creditDelta, planTier, reason } = parsed.data;
         const nowMs = Date.now();

@@ -157,6 +157,7 @@ export function createApp(deps: AppDependencies) {
 
   const authMiddleware = createAuthMiddleware(config, deps.tokenVerifier);
   app.use('/api/gemini/tasks', clientApiLimiter, authMiddleware);
+  app.use('/api/gemini/content-package', clientApiLimiter, authMiddleware);
   app.use('/api/cloudflare', clientApiLimiter, authMiddleware);
 
   app.use(

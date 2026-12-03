@@ -1,7 +1,30 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AdminAdjustUserSchema = exports.UpdateMonetizationConfigSchema = exports.AdminRecordAffiliateCommissionSchema = exports.TrackAffiliateClickSchema = exports.CreateAffiliateCampaignSchema = exports.CheckAndConsumeUsageSchema = exports.RecordAdEventSchema = exports.VerifyPlayPurchaseSchema = exports.VerifyRewardedAdSchema = exports.IssueRewardNonceSchema = exports.DefaultMonetizationConfig = void 0;
+exports.AdminAdjustUserSchema = exports.UpdateMonetizationConfigSchema = exports.AdminRecordAffiliateCommissionSchema = exports.TrackAffiliateClickSchema = exports.CreateAffiliateCampaignSchema = exports.CheckAndConsumeUsageSchema = exports.RecordAdEventSchema = exports.VerifyPlayPurchaseSchema = exports.VerifyRewardedAdSchema = exports.IssueRewardNonceSchema = exports.DefaultMonetizationConfig = exports.DefaultVideoStudioCosts = exports.UmeServiceError = void 0;
 const zod_1 = require("zod");
+class UmeServiceError extends Error {
+    constructor(statusCode, code, message) {
+        super(message);
+        this.statusCode = statusCode;
+        this.code = code;
+        this.name = 'UmeServiceError';
+    }
+}
+exports.UmeServiceError = UmeServiceError;
+exports.DefaultVideoStudioCosts = {
+    textToVideoCredits: 10,
+    imageToVideoCredits: 12,
+    scriptToVideoCredits: 12,
+    productToVideoCredits: 12,
+    advertisementToVideoCredits: 15,
+    storyToVideoCredits: 12,
+    storyboardDirectorCredits: 3,
+    voiceoverSynthesisCredits: 2,
+    projectExportCredits: 0,
+    freeDailyVideoLimit: 2,
+    proDailyVideoLimit: 30,
+    businessDailyVideoLimit: 200,
+};
 exports.DefaultMonetizationConfig = {
     configId: 'global',
     monetizationEnabled: true,
@@ -36,6 +59,7 @@ exports.DefaultMonetizationConfig = {
         businessPassProductId: 'business_creator_pass',
     },
     amazonAffiliateTag: '',
+    videoStudioCosts: { ...exports.DefaultVideoStudioCosts },
     updatedAtMs: 0,
     updatedByUid: 'system',
 };
@@ -57,7 +81,7 @@ exports.VerifyPlayPurchaseSchema = zod_1.z.object({
     purchaseToken: zod_1.z.string().min(8).max(512),
     orderId: zod_1.z.string().max(128).optional().default(''),
     packageName: zod_1.z.string().min(3).max(128),
-    reportedAmountUsd: zod_1.z.number().min(0).max(5000).optional().default(0),
+    reportedAmountUsd: zod_1.z.number().min(0).max(10_000_000).optional().default(0),
     currencyCode: zod_1.z.string().min(3).max(8).optional().default('USD'),
 });
 exports.RecordAdEventSchema = zod_1.z.object({
@@ -114,6 +138,22 @@ exports.UpdateMonetizationConfigSchema = zod_1.z.object({
         businessPassProductId: zod_1.z.string().max(120),
     }),
     amazonAffiliateTag: zod_1.z.string().max(64),
+    videoStudioCosts: zod_1.z
+        .object({
+        textToVideoCredits: zod_1.z.number().int().min(1).max(200),
+        imageToVideoCredits: zod_1.z.number().int().min(1).max(200),
+        scriptToVideoCredits: zod_1.z.number().int().min(1).max(200),
+        productToVideoCredits: zod_1.z.number().int().min(1).max(200),
+        advertisementToVideoCredits: zod_1.z.number().int().min(1).max(200),
+        storyToVideoCredits: zod_1.z.number().int().min(1).max(200),
+        storyboardDirectorCredits: zod_1.z.number().int().min(0).max(50),
+        voiceoverSynthesisCredits: zod_1.z.number().int().min(0).max(50),
+        projectExportCredits: zod_1.z.number().int().min(0).max(50),
+        freeDailyVideoLimit: zod_1.z.number().int().min(0).max(100),
+        proDailyVideoLimit: zod_1.z.number().int().min(1).max(1000),
+        businessDailyVideoLimit: zod_1.z.number().int().min(1).max(5000),
+    })
+        .optional(),
 });
 exports.AdminAdjustUserSchema = zod_1.z.object({
     targetUserId: zod_1.z.string().min(3).max(128),

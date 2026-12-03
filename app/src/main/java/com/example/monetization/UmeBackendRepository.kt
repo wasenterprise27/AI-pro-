@@ -1,6 +1,7 @@
 package com.example.monetization
 
 import android.util.Log
+import com.example.util.BuildConfigAccess
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
@@ -10,8 +11,14 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 data class UmeUserStatePayload(
     val wallet: UmeWallet,
@@ -33,7 +40,8 @@ data class UmeUserStatePayload(
  */
 object UmeBackendRepository {
     private const val TAG = "UmeBackendRepository"
-    private const val FUNCTIONS_BASE_URL = "https://us-central1-project-72348341-7835-4323-a34.cloudfunctions.net"
+    private const val DEFAULT_FUNCTIONS_BASE_URL =
+        "https://us-central1-project-72348341-7835-4323-a34.cloudfunctions.net"
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
@@ -42,99 +50,204 @@ object UmeBackendRepository {
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private suspend fun getIdToken(): String? {
+    internal fun resolveFunctionsBaseUrl(overrideUrl: String = BuildConfigAccess.readString("UME_FUNCTIONS_BASE_URL")): String {
+        val candidate = overrideUrl.trim().trimEnd('/')
+        val isHttps = candidate.startsWith("https://", ignoreCase = true)
+        val isLocalEmulator = candidate.startsWith("http://10.0.2.2", ignoreCase = true) ||
+            candidate.startsWith("http://127.0.0.1", ignoreCase = true) ||
+            candidate.startsWith("http://localhost", ignoreCase = true)
+        return if (isHttps || isLocalEmulator) candidate else DEFAULT_FUNCTIONS_BASE_URL
+    }
+
+    private suspend fun getIdToken(forceRefresh: Boolean = false): String? {
         val user = FirebaseAuth.getInstance().currentUser ?: return null
         return try {
-            user.getIdToken(false).await()?.token
+            user.getIdToken(forceRefresh).await()?.token
         } catch (e: Exception) {
-            Log.w(TAG, "Unable to obtain Firebase ID token: ${e.message}")
+            Log.w(TAG, "Unable to obtain Firebase ID token (refresh=$forceRefresh): ${e.message}")
             null
         }
     }
 
-    private suspend fun postFunction(functionName: String, payload: JSONObject = JSONObject()): UmeApiResult<JSONObject> {
-        return withContext(Dispatchers.IO) {
-            val idToken = getIdToken()
-                ?: return@withContext UmeApiResult.Error("Sign in with Google/Firebase to sync live server monetization.")
-
-            val url = "$FUNCTIONS_BASE_URL/$functionName"
-            val req = Request.Builder()
-                .url(url)
-                .addHeader("Authorization", "Bearer $idToken")
-                .addHeader("Accept", "application/json")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-
-            try {
-                client.newCall(req).execute().use { resp ->
-                    val rawBody = resp.body?.string().orEmpty()
-                    val json = if (rawBody.isNotBlank()) JSONObject(rawBody) else JSONObject()
-                    if (!resp.isSuccessful || !json.optBoolean("ok", false)) {
-                        val errObj = json.optJSONObject("error")
-                        val errMsg = errObj?.optString("message")?.ifBlank { null }
-                            ?: "Server returned HTTP ${resp.code}"
-                        return@withContext UmeApiResult.Error(errMsg, resp.code)
-                    }
-                    val data = json.optJSONObject("data") ?: JSONObject()
-                    UmeApiResult.Success(data)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Function call $functionName failed: ${e.message}")
-                UmeApiResult.Error("Cloud Functions unreachable (${e.message ?: "offline"})")
-            }
+    private fun describeHttpFailure(statusCode: Int, functionName: String, serverMessage: String? = null): String {
+        if (!serverMessage.isNullOrBlank()) {
+            return serverMessage
+        }
+        return when (statusCode) {
+            400 -> "Invalid request sent to '$functionName' (HTTP 400)."
+            401 -> "Authentication failed for '$functionName' (HTTP 401). Please sign in again."
+            403 -> "Access denied for '$functionName' (HTTP 403). Verify account permissions and Cloud Function access."
+            404 -> "Monetization backend endpoint '$functionName' was not found (HTTP 404). Deploy Cloud Functions to us-central1 on project-72348341-7835-4323-a34."
+            409 -> "Duplicate transaction rejected by '$functionName' (HTTP 409)."
+            410 -> "Verification token expired for '$functionName' (HTTP 410)."
+            429 -> "Rate or daily reward limit reached for '$functionName' (HTTP 429)."
+            in 500..599 -> "Monetization backend server error (HTTP $statusCode) while calling '$functionName'."
+            else -> "Cloud Functions '$functionName' returned HTTP $statusCode."
         }
     }
 
-    private suspend fun postFunctionArray(functionName: String, payload: JSONObject = JSONObject()): UmeApiResult<JSONArray> {
-        return withContext(Dispatchers.IO) {
-            val idToken = getIdToken()
-                ?: return@withContext UmeApiResult.Error("Sign in with Google/Firebase to load campaigns.")
+    internal fun parseBackendEnvelope(
+        statusCode: Int,
+        contentType: String?,
+        rawBody: String,
+        functionName: String
+    ): UmeApiResult<JSONObject> {
+        val trimmed = rawBody.trim()
+        val normalizedContentType = contentType?.lowercase().orEmpty()
+        val looksLikeHtml = normalizedContentType.contains("text/html") ||
+            trimmed.startsWith("<!doctype", ignoreCase = true) ||
+            trimmed.startsWith("<html", ignoreCase = true) ||
+            trimmed.startsWith("<head", ignoreCase = true) ||
+            trimmed.startsWith("<", ignoreCase = true)
 
-            val url = "$FUNCTIONS_BASE_URL/$functionName"
-            val req = Request.Builder()
-                .url(url)
-                .addHeader("Authorization", "Bearer $idToken")
-                .addHeader("Accept", "application/json")
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-
-            try {
-                client.newCall(req).execute().use { resp ->
-                    val rawBody = resp.body?.string().orEmpty()
-                    val json = if (rawBody.isNotBlank()) JSONObject(rawBody) else JSONObject()
-                    if (!resp.isSuccessful || !json.optBoolean("ok", false)) {
-                        val errMsg = json.optJSONObject("error")?.optString("message")
-                            ?: "Server returned HTTP ${resp.code}"
-                        return@withContext UmeApiResult.Error(errMsg, resp.code)
-                    }
-                    val arr = json.optJSONArray("data") ?: JSONArray()
-                    UmeApiResult.Success(arr)
-                }
-            } catch (e: Exception) {
-                UmeApiResult.Error("Cloud Functions unreachable (${e.message ?: "offline"})")
+        if (looksLikeHtml) {
+            val htmlError = when (statusCode) {
+                in 200..299 -> "Cloud Functions '$functionName' returned HTML instead of JSON."
+                else -> describeHttpFailure(statusCode, functionName)
             }
+            return UmeApiResult.Error(htmlError, statusCode)
         }
+
+        if (trimmed.isEmpty()) {
+            val emptyMsg = if (statusCode in 200..299) {
+                "Cloud Functions '$functionName' returned an empty response body."
+            } else {
+                describeHttpFailure(statusCode, functionName)
+            }
+            return UmeApiResult.Error(emptyMsg, statusCode)
+        }
+
+        if (!trimmed.startsWith("{")) {
+            return UmeApiResult.Error(
+                describeHttpFailure(statusCode, functionName, "Cloud Functions '$functionName' returned a non-JSON response (HTTP $statusCode)."),
+                statusCode
+            )
+        }
+
+        val json = try {
+            JSONObject(trimmed)
+        } catch (_: JSONException) {
+            return UmeApiResult.Error(
+                describeHttpFailure(statusCode, functionName, "Malformed JSON returned by '$functionName' (HTTP $statusCode)."),
+                statusCode
+            )
+        }
+
+        if (statusCode !in 200..299 || !json.optBoolean("ok", false)) {
+            val errObj = json.optJSONObject("error")
+            val serverMessage = errObj?.optString("message")?.trim()?.takeIf { it.isNotEmpty() }
+            return UmeApiResult.Error(
+                describeHttpFailure(statusCode, functionName, serverMessage),
+                statusCode
+            )
+        }
+
+        return UmeApiResult.Success(json)
+    }
+
+    private suspend fun executePostEnvelope(
+        functionName: String,
+        payload: JSONObject
+    ): UmeApiResult<JSONObject> {
+        return withContext(Dispatchers.IO) {
+            val initialToken = getIdToken(forceRefresh = false)
+                ?: return@withContext UmeApiResult.Error(
+                    "Sign in with your account to sync your monetization wallet.",
+                    401
+                )
+
+            val url = "${resolveFunctionsBaseUrl()}/$functionName"
+            val bodyJson = payload.toString()
+
+            suspend fun performCall(token: String): UmeApiResult<JSONObject> {
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("Authorization", "Bearer $token")
+                    .addHeader("Accept", "application/json")
+                    .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+
+                return try {
+                    client.newCall(req).execute().use { resp ->
+                        val contentType = resp.header("Content-Type")
+                        val rawBody = resp.body?.string().orEmpty()
+                        parseBackendEnvelope(
+                            statusCode = resp.code,
+                            contentType = contentType,
+                            rawBody = rawBody,
+                            functionName = functionName
+                        )
+                    }
+                } catch (e: SocketTimeoutException) {
+                    Log.w(TAG, "Function call $functionName timed out: ${e.message}")
+                    UmeApiResult.Error("Connection to '$functionName' timed out. Please try again.")
+                } catch (e: UnknownHostException) {
+                    Log.w(TAG, "DNS lookup failed for $functionName: ${e.message}")
+                    UmeApiResult.Error("Unable to reach monetization backend (no internet or DNS unavailable).")
+                } catch (e: ConnectException) {
+                    Log.w(TAG, "Connection refused/unreachable for $functionName: ${e.message}")
+                    UmeApiResult.Error("Unable to connect to monetization backend.")
+                } catch (e: SSLException) {
+                    Log.w(TAG, "TLS/SSL error calling $functionName: ${e.message}")
+                    UmeApiResult.Error("Secure TLS connection to monetization backend failed.")
+                } catch (e: IOException) {
+                    Log.w(TAG, "Network I/O error calling $functionName: ${e.message}")
+                    UmeApiResult.Error("Network error while contacting '$functionName'. Please try again.")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Unexpected error calling $functionName: ${e.message}")
+                    UmeApiResult.Error("Unexpected error contacting '$functionName': ${e.message ?: "unknown"}")
+                }
+            }
+
+            val firstAttempt = performCall(initialToken)
+            if (firstAttempt is UmeApiResult.Error && firstAttempt.code == 401) {
+                val refreshedToken = getIdToken(forceRefresh = true)
+                if (!refreshedToken.isNullOrBlank() && refreshedToken != initialToken) {
+                    return@withContext performCall(refreshedToken)
+                }
+            }
+            firstAttempt
+        }
+    }
+
+    private suspend fun postFunction(
+        functionName: String,
+        payload: JSONObject = JSONObject()
+    ): UmeApiResult<JSONObject> {
+        return when (val env = executePostEnvelope(functionName, payload)) {
+            is UmeApiResult.Success -> UmeApiResult.Success(env.data.optJSONObject("data") ?: JSONObject())
+            is UmeApiResult.Error -> env
+        }
+    }
+
+    private suspend fun postFunctionArray(
+        functionName: String,
+        payload: JSONObject = JSONObject()
+    ): UmeApiResult<JSONArray> {
+        return when (val env = executePostEnvelope(functionName, payload)) {
+            is UmeApiResult.Success -> UmeApiResult.Success(env.data.optJSONArray("data") ?: JSONArray())
+            is UmeApiResult.Error -> env
+        }
+    }
+
+    internal fun parseUserStatePayload(d: JSONObject): UmeUserStatePayload {
+        val usage = d.optJSONObject("dailyUsage") ?: JSONObject()
+        return UmeUserStatePayload(
+            wallet = parseWallet(d.optJSONObject("wallet")),
+            subscription = parseSubscription(d.optJSONObject("subscription")),
+            transactions = parseWalletTxList(d.optJSONArray("transactions")),
+            rewards = parseRewardList(d.optJSONArray("rewards")),
+            purchases = parsePurchaseList(d.optJSONArray("purchases")),
+            config = parseConfig(d.optJSONObject("config")),
+            isAdmin = d.optBoolean("isAdmin", false),
+            dailyUsed = usage.optInt("used", 0),
+            dailyLimit = usage.optInt("limit", 10)
+        )
     }
 
     suspend fun fetchUserState(): UmeApiResult<UmeUserStatePayload> {
         return when (val res = postFunction("umeGetUserState")) {
-            is UmeApiResult.Success -> {
-                val d = res.data
-                val usage = d.optJSONObject("dailyUsage") ?: JSONObject()
-                UmeApiResult.Success(
-                    UmeUserStatePayload(
-                        wallet = parseWallet(d.optJSONObject("wallet")),
-                        subscription = parseSubscription(d.optJSONObject("subscription")),
-                        transactions = parseWalletTxList(d.optJSONArray("transactions")),
-                        rewards = parseRewardList(d.optJSONArray("rewards")),
-                        purchases = parsePurchaseList(d.optJSONArray("purchases")),
-                        config = parseConfig(d.optJSONObject("config")),
-                        isAdmin = d.optBoolean("isAdmin", false),
-                        dailyUsed = usage.optInt("used", 0),
-                        dailyLimit = usage.optInt("limit", 10)
-                    )
-                )
-            }
+            is UmeApiResult.Success -> UmeApiResult.Success(parseUserStatePayload(res.data))
             is UmeApiResult.Error -> res
         }
     }
@@ -395,6 +508,23 @@ object UmeBackendRepository {
                 }
             )
             put("amazonAffiliateTag", config.amazonAffiliateTag)
+            put(
+                "videoStudioCosts",
+                JSONObject().apply {
+                    put("textToVideoCredits", config.videoStudioCosts.textToVideoCredits)
+                    put("imageToVideoCredits", config.videoStudioCosts.imageToVideoCredits)
+                    put("scriptToVideoCredits", config.videoStudioCosts.scriptToVideoCredits)
+                    put("productToVideoCredits", config.videoStudioCosts.productToVideoCredits)
+                    put("advertisementToVideoCredits", config.videoStudioCosts.advertisementToVideoCredits)
+                    put("storyToVideoCredits", config.videoStudioCosts.storyToVideoCredits)
+                    put("storyboardDirectorCredits", config.videoStudioCosts.storyboardDirectorCredits)
+                    put("voiceoverSynthesisCredits", config.videoStudioCosts.voiceoverSynthesisCredits)
+                    put("projectExportCredits", config.videoStudioCosts.projectExportCredits)
+                    put("freeDailyVideoLimit", config.videoStudioCosts.freeDailyVideoLimit)
+                    put("proDailyVideoLimit", config.videoStudioCosts.proDailyVideoLimit)
+                    put("businessDailyVideoLimit", config.videoStudioCosts.businessDailyVideoLimit)
+                }
+            )
         }
         return when (val res = postFunction("umeUpdateMonetizationConfig", body)) {
             is UmeApiResult.Success -> UmeApiResult.Success(parseConfig(res.data))
@@ -577,6 +707,7 @@ object UmeBackendRepository {
         if (o == null) return UmeMonetizationConfig()
         val subs = o.optJSONObject("subscriptionProducts") ?: JSONObject()
         val iaps = o.optJSONObject("iapProducts") ?: JSONObject()
+        val vs = o.optJSONObject("videoStudioCosts") ?: JSONObject()
         return UmeMonetizationConfig(
             monetizationEnabled = o.optBoolean("monetizationEnabled", true),
             adTestModeEnabled = o.optBoolean("adTestModeEnabled", true),
@@ -606,6 +737,20 @@ object UmeBackendRepository {
                 businessPassProductId = iaps.optString("businessPassProductId", "business_creator_pass")
             ),
             amazonAffiliateTag = o.optString("amazonAffiliateTag", ""),
+            videoStudioCosts = UmeVideoStudioCosts(
+                textToVideoCredits = vs.optInt("textToVideoCredits", 10),
+                imageToVideoCredits = vs.optInt("imageToVideoCredits", 12),
+                scriptToVideoCredits = vs.optInt("scriptToVideoCredits", 12),
+                productToVideoCredits = vs.optInt("productToVideoCredits", 12),
+                advertisementToVideoCredits = vs.optInt("advertisementToVideoCredits", 15),
+                storyToVideoCredits = vs.optInt("storyToVideoCredits", 12),
+                storyboardDirectorCredits = vs.optInt("storyboardDirectorCredits", 3),
+                voiceoverSynthesisCredits = vs.optInt("voiceoverSynthesisCredits", 2),
+                projectExportCredits = vs.optInt("projectExportCredits", 0),
+                freeDailyVideoLimit = vs.optInt("freeDailyVideoLimit", 2),
+                proDailyVideoLimit = vs.optInt("proDailyVideoLimit", 30),
+                businessDailyVideoLimit = vs.optInt("businessDailyVideoLimit", 200)
+            ),
             updatedAtMs = o.optLong("updatedAtMs", 0L),
             updatedByUid = o.optString("updatedByUid", "")
         )

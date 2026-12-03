@@ -16,7 +16,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.monetization.*
+import com.example.ui.screens.videostudio.VideoStudioAdminSection
 import com.example.ui.theme.*
+import com.example.videostudio.VideoAdminDashboardData
 
 @Composable
 fun UmeAdminTab(
@@ -25,7 +27,24 @@ fun UmeAdminTab(
     purchases: List<UmePurchaseTransaction>,
     onSaveConfig: (UmeMonetizationConfig) -> Unit,
     onAdjustUser: (uid: String, creditDelta: Int, tier: UmePlanTier?, reason: String) -> Unit,
-    onRecordCommission: (campaignId: String, amountUsd: Double, providerRef: String) -> Unit
+    onRecordCommission: (campaignId: String, amountUsd: Double, providerRef: String) -> Unit,
+    videoAdminDashboard: VideoAdminDashboardData? = null,
+    onRefreshVideoAdmin: () -> Unit = {},
+    onSaveVideoProvider: (
+        providerId: String,
+        type: String,
+        displayName: String,
+        enabled: Boolean,
+        modelId: String,
+        endpointOverride: String,
+        priority: Int,
+        apiKey: String?,
+        projectId: String?,
+        location: String?
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onResolveVideoJob: (jobId: String, action: String, reason: String) -> Unit = { _, _, _ -> },
+    onResolveVideoReport: (reportId: String, status: String, reviewNotes: String) -> Unit = { _, _, _ -> },
+    musicAdminSectionContent: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
 
@@ -261,6 +280,25 @@ fun UmeAdminTab(
                         Text("Confirm Verified Commission", fontSize = 12.sp)
                     }
                 }
+            }
+        }
+
+        // AI Video Studio Admin Section (Providers, Credit Pricing, Jobs & Moderation Reports)
+        item {
+            VideoStudioAdminSection(
+                dashboard = videoAdminDashboard,
+                currentConfig = currentConfig,
+                onRefresh = onRefreshVideoAdmin,
+                onSaveCostsConfig = onSaveConfig,
+                onSaveProvider = onSaveVideoProvider,
+                onResolveJob = onResolveVideoJob,
+                onResolveReport = onResolveVideoReport
+            )
+        }
+
+        if (musicAdminSectionContent != null) {
+            item {
+                musicAdminSectionContent()
             }
         }
     }

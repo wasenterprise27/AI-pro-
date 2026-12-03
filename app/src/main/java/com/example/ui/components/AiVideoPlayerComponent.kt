@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import java.util.Locale
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -436,7 +437,7 @@ fun AiVideoPlayerComponent(
                     val totalSec = totalDuration.toInt() % 60
 
                     Text(
-                        text = String.format("%02d:%02d / %02d:%02d (At least 30s)", currentMin, currentSec, totalMin, totalSec),
+                        text = String.format(Locale.US, "%02d:%02d / %02d:%02d (At least 30s)", currentMin, currentSec, totalMin, totalSec),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,

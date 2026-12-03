@@ -32,7 +32,9 @@ import com.example.data.admob.AdMobManager
 import com.example.data.auth.AuthManager
 import com.example.data.firebase.FirebaseManager
 import com.example.monetization.UmeViewModel
+import com.example.music.MusicViewModel
 import com.example.ui.screens.*
+import com.example.ui.screens.music.MusicHubScreen
 import com.example.ui.screens.ume.UmeHubScreen
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
@@ -94,6 +96,7 @@ class MainActivity : ComponentActivity() {
         AuthManager.init(this)
         com.example.data.remote.CloudflareEdgeClient.init(this)
         com.example.data.billing.PlayBillingManager.initialize(this)
+        com.example.monetization.UmeBillingService.initialize(this)
 
         // Defer AdMob SDK initialization to after the initial frame renders
         window.decorView.post {
@@ -140,7 +143,12 @@ class MainActivity : ComponentActivity() {
                         key(user.uid) {
                             val contentViewModel: ContentViewModel = viewModel(key = user.uid)
                             val umeViewModel: UmeViewModel = viewModel(key = user.uid)
-                            ContentGenApp(viewModel = contentViewModel, umeViewModel = umeViewModel)
+                            val musicViewModel: MusicViewModel = viewModel(key = user.uid)
+                            ContentGenApp(
+                                viewModel = contentViewModel,
+                                umeViewModel = umeViewModel,
+                                musicViewModel = musicViewModel
+                            )
                         }
                     } else {
                         AuthScreen(onAuthenticated = {})
@@ -153,23 +161,28 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ContentGenApp(viewModel: ContentViewModel, umeViewModel: UmeViewModel) {
+fun ContentGenApp(
+    viewModel: ContentViewModel,
+    umeViewModel: UmeViewModel,
+    musicViewModel: MusicViewModel
+) {
     val context = LocalContext.current
     val currentUser by AuthManager.currentUser.collectAsState()
 
     // Route codes preserve all existing screens:
     // 0 = Home, 1 = Social Copy, 2 = Video Studio, 3 = Image Studio, 4 = Social Manager,
     // 5 = Analytics, 6 = Business/Google Tools, 7 = Affiliate/Monetization,
-    // 8 = Viral Auditor / AI Copilot, 9 = Profile / Settings, 10 = Premium (UME), 11 = History
+    // 8 = Viral Auditor / AI Copilot, 9 = Profile / Settings, 10 = Premium (UME), 11 = History,
+    // 12 = Music Hub & Artist Studio, 13 = Content Results
     var selectedRoute by remember { mutableIntStateOf(0) }
     var videoStudioInitialTab by remember { mutableIntStateOf(0) }
     var businessInitialTab by remember { mutableIntStateOf(0) }
     var umeInitialTab by remember { mutableIntStateOf(0) }
     var showCreditsDialog by remember { mutableStateOf(false) }
 
-    // System back returns cleanly to Home from any secondary screen or bottom tab
+    // System back returns cleanly to Social Copy from Content Results (13), or Home from any other screen
     BackHandler(enabled = selectedRoute != 0) {
-        selectedRoute = 0
+        selectedRoute = if (selectedRoute == 13) 1 else 0
     }
 
     val bottomTabs = remember {
@@ -192,10 +205,12 @@ fun ContentGenApp(viewModel: ContentViewModel, umeViewModel: UmeViewModel) {
         9 -> "Profile & Settings"
         10 -> "Premium & Monetization"
         11 -> "Content History"
+        12 -> "Music Hub & Studio"
+        13 -> "Content Results"
         else -> "AI Pro oo1"
     }
 
-    val isSecondaryToolRoute = selectedRoute in 1..4 || selectedRoute in 6..8
+    val isSecondaryToolRoute = selectedRoute in 1..4 || selectedRoute in 6..8 || selectedRoute == 12 || selectedRoute == 13
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -215,12 +230,12 @@ fun ContentGenApp(viewModel: ContentViewModel, umeViewModel: UmeViewModel) {
                     navigationIcon = {
                         if (isSecondaryToolRoute) {
                             IconButton(
-                                onClick = { selectedRoute = 0 },
+                                onClick = { selectedRoute = if (selectedRoute == 13) 1 else 0 },
                                 modifier = Modifier.testTag("top_bar_back_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back to Home",
+                                    contentDescription = if (selectedRoute == 13) "Back to Social Copy" else "Back to Home",
                                     tint = RoyalBlueDeep
                                 )
                             }
@@ -338,18 +353,32 @@ fun ContentGenApp(viewModel: ContentViewModel, umeViewModel: UmeViewModel) {
                         selectedRoute = 2
                     }
                 )
-                1 -> ContentGeneratorScreen(viewModel = viewModel)
+                1 -> ContentGeneratorScreen(
+                    viewModel = viewModel,
+                    onNavigateToResults = {
+                        umeViewModel.refreshAll(context, preserveStatusMessage = true)
+                        selectedRoute = 13
+                    }
+                )
                 2 -> VideoStudioScreen(viewModel = viewModel, initialStudioTab = videoStudioInitialTab)
                 3 -> ImageStudioScreen(viewModel = viewModel)
                 4 -> SocialManagerScreen(viewModel = viewModel)
                 6 -> BusinessToolsScreen(viewModel = viewModel, initialTab = businessInitialTab)
-                7 -> MonetizationScreen(viewModel = viewModel)
+                7 -> MonetizationScreen(viewModel = viewModel, umeViewModel = umeViewModel)
                 8 -> AiAssistantScreen(viewModel = viewModel)
                 9 -> AdminSettingsScreen(viewModel = viewModel)
                 10 -> UmeHubScreen(umeViewModel = umeViewModel, initialTabIndex = umeInitialTab)
                 11 -> HistoryScreen(
                     viewModel = viewModel,
                     onStartCreating = { selectedRoute = 1 }
+                )
+                12 -> MusicHubScreen(
+                    musicViewModel = musicViewModel,
+                    umeViewModel = umeViewModel
+                )
+                13 -> ContentResultsScreen(
+                    viewModel = viewModel,
+                    onBackToGenerator = { selectedRoute = 1 }
                 )
             }
         }
@@ -405,20 +434,15 @@ fun ContentGenApp(viewModel: ContentViewModel, umeViewModel: UmeViewModel) {
                     onClick = {
                         showCreditsDialog = false
                         if (activity != null) {
-                            AdMobManager.showRewardedAd(
-                                activity = activity,
-                                onRewardGranted = { amount, _ ->
-                                    val granted = if (amount > 0) amount else 5
-                                    AuthManager.addCredits(granted)
-                                    Toast.makeText(context, "You earned +$granted Free AI Credits!", Toast.LENGTH_LONG).show()
-                                },
-                                onAdClosed = {
-                                    Toast.makeText(context, "Rewarded ad closed", Toast.LENGTH_SHORT).show()
-                                }
-                            )
+                            umeViewModel.watchVerifiedRewardedAd(activity) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
                         } else {
-                            AuthManager.addCredits(5)
-                            Toast.makeText(context, "Added +5 AI Credits!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                "Rewarded ad playback requires an active screen.",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),

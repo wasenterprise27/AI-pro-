@@ -354,4 +354,100 @@ export class GeminiService {
     }
     return this.requestJson(`${GEMINI_API_BASE}/${cleaned}`, { method: 'DELETE' });
   }
+
+  public async generateContentPackage(params: {
+    topicOrUrl: string;
+    contentType: 'CAPTION' | 'PRODUCT_DESC' | 'BLOG' | 'EMAIL' | 'AD_COPY' | 'STORY';
+    platform: string;
+    tone: string;
+    useBrandKit?: boolean;
+    brandKit?: {
+      brandName?: string;
+      tagline?: string;
+      voiceTone?: string;
+      targetAudience?: string;
+      ctaTemplate?: string;
+      defaultHashtags?: string;
+      brandKeywords?: string;
+      primaryFont?: string;
+    } | null;
+  }): Promise<Record<string, unknown>> {
+    const brandLines =
+      params.useBrandKit !== false && params.brandKit
+        ? [
+            params.brandKit.brandName ? `- Brand Name: ${params.brandKit.brandName}` : '',
+            params.brandKit.tagline ? `- Tagline: ${params.brandKit.tagline}` : '',
+            params.brandKit.voiceTone ? `- Brand Voice: ${params.brandKit.voiceTone}` : '',
+            params.brandKit.targetAudience ? `- Target Audience: ${params.brandKit.targetAudience}` : '',
+            params.brandKit.ctaTemplate ? `- Preferred CTA: ${params.brandKit.ctaTemplate}` : '',
+            params.brandKit.defaultHashtags ? `- Brand Hashtags: ${params.brandKit.defaultHashtags}` : '',
+            params.brandKit.brandKeywords ? `- Brand Keywords: ${params.brandKit.brandKeywords}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : '';
+
+    const prompt = `You are a senior viral content strategist.
+Topic or Product URL: ${params.topicOrUrl}
+Content Type: ${params.contentType}
+Target Platform: ${params.platform}
+Brand Tone: ${params.tone}
+${brandLines ? `\nBRAND KIT:\n${brandLines}\n` : ''}
+Return ONLY valid JSON with fields:
+{
+  "title": string,
+  "hooks": string[],
+  "benefits": string[],
+  "introduction": string,
+  "captionsAndBody": string,
+  "conclusion": string,
+  "cta": string,
+  "hashtags": string[],
+  "seoKeywords": string[],
+  "viralScore": number
+}
+Tailor every field accurately for ${params.contentType} on ${params.platform}.`;
+
+    const model = sanitizeModelName('gemini-2.5-flash');
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
+    const rawResponse = await this.requestJson(url, {
+      method: 'POST',
+      body: {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.75,
+          responseMimeType: 'application/json',
+        },
+      },
+    });
+
+    const candidates = rawResponse.candidates as
+      | Array<{ content?: { parts?: Array<{ text?: string }> } }>
+      | undefined;
+    const rawText = candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    const cleaned = rawText
+      .trim()
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    if (!cleaned) {
+      throw new GeminiApiError('Gemini returned empty content.', 502);
+    }
+    const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+    return {
+      title: String(parsed.title ?? `${params.platform}: ${params.topicOrUrl}`).trim(),
+      contentType: params.contentType,
+      platform: params.platform,
+      hooks: Array.isArray(parsed.hooks) ? parsed.hooks.map(String).filter(Boolean) : [],
+      benefits: Array.isArray(parsed.benefits) ? parsed.benefits.map(String).filter(Boolean) : [],
+      introduction: String(parsed.introduction ?? '').trim(),
+      captionsAndBody: String(parsed.captionsAndBody ?? '').trim(),
+      conclusion: String(parsed.conclusion ?? '').trim(),
+      cta: String(parsed.cta ?? '').trim(),
+      hashtags: Array.isArray(parsed.hashtags) ? parsed.hashtags.map(String).filter(Boolean) : [],
+      seoKeywords: Array.isArray(parsed.seoKeywords) ? parsed.seoKeywords.map(String).filter(Boolean) : [],
+      viralScore: typeof parsed.viralScore === 'number' ? parsed.viralScore : 89,
+    };
+  }
 }

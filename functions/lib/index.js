@@ -33,12 +33,14 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.umeAdMobSsvCallback = exports.umeAdminAdjustUser = exports.umeUpdateMonetizationConfig = exports.umeGetAdminOverview = exports.umeGetRevenueDashboard = exports.umeAdminRecordAffiliateCommission = exports.umeListAffiliateCampaigns = exports.umeTrackAffiliateClick = exports.umeCreateAffiliateCampaign = exports.umeCheckAndConsumeAiUsage = exports.umeRecordAdEvent = exports.umeVerifyPlayPurchase = exports.umeVerifyRewardedAd = exports.umeIssueRewardNonce = exports.umeGetUserState = exports.generateVideoScript = exports.generateViralContent = exports.ai = void 0;
+exports.msApplyArtist = exports.msManagePlaylist = exports.msToggleLike = exports.msToggleFollow = exports.msGetArtistPage = exports.msGetHome = exports.vsDownloadVideoAsset = exports.vsAdminResolveReport = exports.vsAdminResolveJob = exports.vsAdminSaveProviderConfig = exports.vsAdminGetDashboard = exports.vsReportContent = exports.vsRecordExport = exports.vsDeleteFolder = exports.vsCreateFolder = exports.vsDeleteProject = exports.vsSaveProject = exports.vsListLibrary = exports.vsSynthesizeVoiceover = exports.vsListVideoJobs = exports.vsCancelVideoJob = exports.vsPollVideoJob = exports.vsCreateVideoJob = exports.vsListStoryboards = exports.vsApproveStoryboard = exports.vsUpdateStoryboard = exports.vsGenerateStoryboard = exports.vsGetCapabilities = exports.umeAdMobSsvCallback = exports.umeAdminAdjustUser = exports.umeUpdateMonetizationConfig = exports.umeGetAdminOverview = exports.umeGetRevenueDashboard = exports.umeAdminRecordAffiliateCommission = exports.umeListAffiliateCampaigns = exports.umeTrackAffiliateClick = exports.umeCreateAffiliateCampaign = exports.umeCheckAndConsumeAiUsage = exports.umeRecordAdEvent = exports.umeVerifyPlayPurchase = exports.umeVerifyRewardedAd = exports.umeIssueRewardNonce = exports.umeGetUserState = exports.cgAiAssistantChat = exports.cgGenerateVideoPromptPlan = exports.cgGenerateVideoScript = exports.cgGenerateContentPackage = exports.generateVideoScript = exports.generateViralContent = exports.ai = void 0;
+exports.msJoinLivestream = exports.msListLivestreams = exports.msEndLivestream = exports.msStartLivestream = exports.msGetArtwork = exports.msDownloadAudio = exports.msStreamAudio = exports.msAdminResolveReport = exports.msAdminProcessWithdrawal = exports.msAdminPaymentAdjustment = exports.msAdminRecordAdRevenuePool = exports.msAdminUpdateRoyaltySettings = exports.msAdminSaveGenre = exports.msAdminModerateTrack = exports.msAdminReviewArtist = exports.msAdminGetOverview = exports.msReportContent = exports.msRequestWithdrawal = exports.msSavePayoutAccount = exports.msRequestDownload = exports.msVerifyMusicPurchase = exports.msVerifyRewardedDownload = exports.msRecordStreamEvent = exports.msDeleteTrack = exports.msUpdateTrack = exports.msRetryTrackUpload = exports.msUploadTrackMedia = exports.msInitiateTrackUpload = exports.msSaveAlbum = exports.msUpdateArtistProfile = exports.msGetArtistDashboard = void 0;
 const firebase_1 = require("@genkit-ai/firebase");
 const genkit_1 = require("genkit");
 const googleai_1 = require("@genkit-ai/googleai");
 const https_1 = require("firebase-functions/https");
 const admin = __importStar(require("firebase-admin"));
+const guard_1 = require("./security/guard");
 // Initialize Firebase OpenTelemetry tracing and metrics for Cloud Monitoring
 (0, firebase_1.enableFirebaseTelemetry)();
 if (!admin.apps.length) {
@@ -47,13 +49,14 @@ if (!admin.apps.length) {
 // Initialize Genkit instance with Gemini models
 exports.ai = (0, genkit_1.genkit)({
     plugins: [(0, googleai_1.googleAI)()],
-    model: googleai_1.gemini15Flash,
+    model: googleai_1.googleAI.model('gemini-2.5-flash'),
 });
 /**
  * Genkit Flow: Generate Multiplatform Viral Social Content
  */
 exports.generateViralContent = (0, https_1.onCallGenkit)({
     authPolicy: (auth) => !!auth,
+    secrets: [guard_1.geminiApiKeySecret],
 }, exports.ai.defineFlow({
     name: 'generateViralContent',
     inputSchema: genkit_1.z.object({
@@ -79,23 +82,26 @@ Generate:
 2. A viral caption optimized for engagement.
 3. 5 trending, niche-specific hashtags.
 4. A high-converting call to action (CTA).`,
+        output: {
+            schema: genkit_1.z.object({
+                hooks: genkit_1.z.array(genkit_1.z.string()),
+                caption: genkit_1.z.string(),
+                hashtags: genkit_1.z.array(genkit_1.z.string()),
+                cta: genkit_1.z.string(),
+            }),
+        },
     });
-    return {
-        hooks: [
-            `Stop scrolling if you care about ${input.topic}!`,
-            `The biggest secret about ${input.topic} in 2026...`,
-            `Why 99% of people fail at ${input.topic} (and how to win).`,
-        ],
-        caption: response.text,
-        hashtags: [`#${input.platform}`, '#ViralContent', '#GrowthTips', '#CreatorEconomy'],
-        cta: 'Save this post and comment your favorite tip below!',
-    };
+    if (!response.output) {
+        throw new Error('Gemini did not return structured viral content output.');
+    }
+    return response.output;
 }));
 /**
  * Genkit Flow: Generate Scene-by-Scene Video Script
  */
 exports.generateVideoScript = (0, https_1.onCallGenkit)({
     authPolicy: (auth) => !!auth,
+    secrets: [guard_1.geminiApiKeySecret],
 }, exports.ai.defineFlow({
     name: 'generateVideoScript',
     inputSchema: genkit_1.z.object({
@@ -113,36 +119,33 @@ exports.generateVideoScript = (0, https_1.onCallGenkit)({
         })),
     }),
 }, async (input) => {
-    const prompt = `Write a viral ${input.durationSeconds}-second short-form video script about "${input.topic}".
-Include shot directions, punchy voiceover lines, and on-screen text directives.`;
-    const response = await exports.ai.generate({ prompt });
-    return {
-        title: `Viral Script: ${input.topic}`,
-        scenes: [
-            {
-                sceneNumber: 1,
-                durationSeconds: 3,
-                visualDescription: 'Fast zoom-in on presenter with energetic expression, holding prop.',
-                voiceoverText: `Wait, don't scroll! You need to hear this about ${input.topic}.`,
-                onScreenText: `WAIT! 🚨 ${input.topic.toUpperCase()}`,
-            },
-            {
-                sceneNumber: 2,
-                durationSeconds: 15,
-                visualDescription: 'B-roll showcase cut with rapid transitions and highlighted pointers.',
-                voiceoverText: response.text.slice(0, 200),
-                onScreenText: 'KEY STRATEGY 💡',
-            },
-            {
-                sceneNumber: 3,
-                durationSeconds: 12,
-                visualDescription: 'Host back on camera pointing down to comment button.',
-                voiceoverText: 'Hit follow for part 2 and tap the link in bio to get our template!',
-                onScreenText: 'FOLLOW FOR MORE 🚀',
-            },
-        ],
-    };
+    const response = await exports.ai.generate({
+        prompt: `Write a viral ${input.durationSeconds}-second short-form video script about "${input.topic}".
+Include shot directions, punchy voiceover lines, and on-screen text directives.`,
+        output: {
+            schema: genkit_1.z.object({
+                title: genkit_1.z.string(),
+                scenes: genkit_1.z.array(genkit_1.z.object({
+                    sceneNumber: genkit_1.z.number(),
+                    durationSeconds: genkit_1.z.number(),
+                    visualDescription: genkit_1.z.string(),
+                    voiceoverText: genkit_1.z.string(),
+                    onScreenText: genkit_1.z.string(),
+                })),
+            }),
+        },
+    });
+    if (!response.output) {
+        throw new Error('Gemini did not return structured video script output.');
+    }
+    return response.output;
 }));
+// Social Copy, Scripts, Video Prompts & AI Copilot Cloud Functions
+var contentGenerator_1 = require("./content/contentGenerator");
+Object.defineProperty(exports, "cgGenerateContentPackage", { enumerable: true, get: function () { return contentGenerator_1.cgGenerateContentPackage; } });
+Object.defineProperty(exports, "cgGenerateVideoScript", { enumerable: true, get: function () { return contentGenerator_1.cgGenerateVideoScript; } });
+Object.defineProperty(exports, "cgGenerateVideoPromptPlan", { enumerable: true, get: function () { return contentGenerator_1.cgGenerateVideoPromptPlan; } });
+Object.defineProperty(exports, "cgAiAssistantChat", { enumerable: true, get: function () { return contentGenerator_1.cgAiAssistantChat; } });
 // Universal Monetization Engine (UME 1.0) Cloud Functions
 var endpoints_1 = require("./monetization/endpoints");
 Object.defineProperty(exports, "umeGetUserState", { enumerable: true, get: function () { return endpoints_1.umeGetUserState; } });
@@ -160,4 +163,67 @@ Object.defineProperty(exports, "umeGetAdminOverview", { enumerable: true, get: f
 Object.defineProperty(exports, "umeUpdateMonetizationConfig", { enumerable: true, get: function () { return endpoints_1.umeUpdateMonetizationConfig; } });
 Object.defineProperty(exports, "umeAdminAdjustUser", { enumerable: true, get: function () { return endpoints_1.umeAdminAdjustUser; } });
 Object.defineProperty(exports, "umeAdMobSsvCallback", { enumerable: true, get: function () { return endpoints_1.umeAdMobSsvCallback; } });
+// AI Video Studio Cloud Functions
+var endpoints_2 = require("./videoStudio/endpoints");
+Object.defineProperty(exports, "vsGetCapabilities", { enumerable: true, get: function () { return endpoints_2.vsGetCapabilities; } });
+Object.defineProperty(exports, "vsGenerateStoryboard", { enumerable: true, get: function () { return endpoints_2.vsGenerateStoryboard; } });
+Object.defineProperty(exports, "vsUpdateStoryboard", { enumerable: true, get: function () { return endpoints_2.vsUpdateStoryboard; } });
+Object.defineProperty(exports, "vsApproveStoryboard", { enumerable: true, get: function () { return endpoints_2.vsApproveStoryboard; } });
+Object.defineProperty(exports, "vsListStoryboards", { enumerable: true, get: function () { return endpoints_2.vsListStoryboards; } });
+Object.defineProperty(exports, "vsCreateVideoJob", { enumerable: true, get: function () { return endpoints_2.vsCreateVideoJob; } });
+Object.defineProperty(exports, "vsPollVideoJob", { enumerable: true, get: function () { return endpoints_2.vsPollVideoJob; } });
+Object.defineProperty(exports, "vsCancelVideoJob", { enumerable: true, get: function () { return endpoints_2.vsCancelVideoJob; } });
+Object.defineProperty(exports, "vsListVideoJobs", { enumerable: true, get: function () { return endpoints_2.vsListVideoJobs; } });
+Object.defineProperty(exports, "vsSynthesizeVoiceover", { enumerable: true, get: function () { return endpoints_2.vsSynthesizeVoiceover; } });
+Object.defineProperty(exports, "vsListLibrary", { enumerable: true, get: function () { return endpoints_2.vsListLibrary; } });
+Object.defineProperty(exports, "vsSaveProject", { enumerable: true, get: function () { return endpoints_2.vsSaveProject; } });
+Object.defineProperty(exports, "vsDeleteProject", { enumerable: true, get: function () { return endpoints_2.vsDeleteProject; } });
+Object.defineProperty(exports, "vsCreateFolder", { enumerable: true, get: function () { return endpoints_2.vsCreateFolder; } });
+Object.defineProperty(exports, "vsDeleteFolder", { enumerable: true, get: function () { return endpoints_2.vsDeleteFolder; } });
+Object.defineProperty(exports, "vsRecordExport", { enumerable: true, get: function () { return endpoints_2.vsRecordExport; } });
+Object.defineProperty(exports, "vsReportContent", { enumerable: true, get: function () { return endpoints_2.vsReportContent; } });
+Object.defineProperty(exports, "vsAdminGetDashboard", { enumerable: true, get: function () { return endpoints_2.vsAdminGetDashboard; } });
+Object.defineProperty(exports, "vsAdminSaveProviderConfig", { enumerable: true, get: function () { return endpoints_2.vsAdminSaveProviderConfig; } });
+Object.defineProperty(exports, "vsAdminResolveJob", { enumerable: true, get: function () { return endpoints_2.vsAdminResolveJob; } });
+Object.defineProperty(exports, "vsAdminResolveReport", { enumerable: true, get: function () { return endpoints_2.vsAdminResolveReport; } });
+Object.defineProperty(exports, "vsDownloadVideoAsset", { enumerable: true, get: function () { return endpoints_2.vsDownloadVideoAsset; } });
+// Artist Music Upload, Streaming & Dual Monetization Cloud Functions
+var endpoints_3 = require("./music/endpoints");
+Object.defineProperty(exports, "msGetHome", { enumerable: true, get: function () { return endpoints_3.msGetHome; } });
+Object.defineProperty(exports, "msGetArtistPage", { enumerable: true, get: function () { return endpoints_3.msGetArtistPage; } });
+Object.defineProperty(exports, "msToggleFollow", { enumerable: true, get: function () { return endpoints_3.msToggleFollow; } });
+Object.defineProperty(exports, "msToggleLike", { enumerable: true, get: function () { return endpoints_3.msToggleLike; } });
+Object.defineProperty(exports, "msManagePlaylist", { enumerable: true, get: function () { return endpoints_3.msManagePlaylist; } });
+Object.defineProperty(exports, "msApplyArtist", { enumerable: true, get: function () { return endpoints_3.msApplyArtist; } });
+Object.defineProperty(exports, "msGetArtistDashboard", { enumerable: true, get: function () { return endpoints_3.msGetArtistDashboard; } });
+Object.defineProperty(exports, "msUpdateArtistProfile", { enumerable: true, get: function () { return endpoints_3.msUpdateArtistProfile; } });
+Object.defineProperty(exports, "msSaveAlbum", { enumerable: true, get: function () { return endpoints_3.msSaveAlbum; } });
+Object.defineProperty(exports, "msInitiateTrackUpload", { enumerable: true, get: function () { return endpoints_3.msInitiateTrackUpload; } });
+Object.defineProperty(exports, "msUploadTrackMedia", { enumerable: true, get: function () { return endpoints_3.msUploadTrackMedia; } });
+Object.defineProperty(exports, "msRetryTrackUpload", { enumerable: true, get: function () { return endpoints_3.msRetryTrackUpload; } });
+Object.defineProperty(exports, "msUpdateTrack", { enumerable: true, get: function () { return endpoints_3.msUpdateTrack; } });
+Object.defineProperty(exports, "msDeleteTrack", { enumerable: true, get: function () { return endpoints_3.msDeleteTrack; } });
+Object.defineProperty(exports, "msRecordStreamEvent", { enumerable: true, get: function () { return endpoints_3.msRecordStreamEvent; } });
+Object.defineProperty(exports, "msVerifyRewardedDownload", { enumerable: true, get: function () { return endpoints_3.msVerifyRewardedDownload; } });
+Object.defineProperty(exports, "msVerifyMusicPurchase", { enumerable: true, get: function () { return endpoints_3.msVerifyMusicPurchase; } });
+Object.defineProperty(exports, "msRequestDownload", { enumerable: true, get: function () { return endpoints_3.msRequestDownload; } });
+Object.defineProperty(exports, "msSavePayoutAccount", { enumerable: true, get: function () { return endpoints_3.msSavePayoutAccount; } });
+Object.defineProperty(exports, "msRequestWithdrawal", { enumerable: true, get: function () { return endpoints_3.msRequestWithdrawal; } });
+Object.defineProperty(exports, "msReportContent", { enumerable: true, get: function () { return endpoints_3.msReportContent; } });
+Object.defineProperty(exports, "msAdminGetOverview", { enumerable: true, get: function () { return endpoints_3.msAdminGetOverview; } });
+Object.defineProperty(exports, "msAdminReviewArtist", { enumerable: true, get: function () { return endpoints_3.msAdminReviewArtist; } });
+Object.defineProperty(exports, "msAdminModerateTrack", { enumerable: true, get: function () { return endpoints_3.msAdminModerateTrack; } });
+Object.defineProperty(exports, "msAdminSaveGenre", { enumerable: true, get: function () { return endpoints_3.msAdminSaveGenre; } });
+Object.defineProperty(exports, "msAdminUpdateRoyaltySettings", { enumerable: true, get: function () { return endpoints_3.msAdminUpdateRoyaltySettings; } });
+Object.defineProperty(exports, "msAdminRecordAdRevenuePool", { enumerable: true, get: function () { return endpoints_3.msAdminRecordAdRevenuePool; } });
+Object.defineProperty(exports, "msAdminPaymentAdjustment", { enumerable: true, get: function () { return endpoints_3.msAdminPaymentAdjustment; } });
+Object.defineProperty(exports, "msAdminProcessWithdrawal", { enumerable: true, get: function () { return endpoints_3.msAdminProcessWithdrawal; } });
+Object.defineProperty(exports, "msAdminResolveReport", { enumerable: true, get: function () { return endpoints_3.msAdminResolveReport; } });
+Object.defineProperty(exports, "msStreamAudio", { enumerable: true, get: function () { return endpoints_3.msStreamAudio; } });
+Object.defineProperty(exports, "msDownloadAudio", { enumerable: true, get: function () { return endpoints_3.msDownloadAudio; } });
+Object.defineProperty(exports, "msGetArtwork", { enumerable: true, get: function () { return endpoints_3.msGetArtwork; } });
+Object.defineProperty(exports, "msStartLivestream", { enumerable: true, get: function () { return endpoints_3.msStartLivestream; } });
+Object.defineProperty(exports, "msEndLivestream", { enumerable: true, get: function () { return endpoints_3.msEndLivestream; } });
+Object.defineProperty(exports, "msListLivestreams", { enumerable: true, get: function () { return endpoints_3.msListLivestreams; } });
+Object.defineProperty(exports, "msJoinLivestream", { enumerable: true, get: function () { return endpoints_3.msJoinLivestream; } });
 //# sourceMappingURL=index.js.map
