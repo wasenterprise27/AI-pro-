@@ -125,7 +125,7 @@ fun UmeHubScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Plan: ${subscription.planTier.displayName} • Usage: $dailyUsed/$dailyLimit today",
+                    text = "Plan: ${subscription.effectivePlanTier().displayName} • Usage: $dailyUsed/$dailyLimit today",
                     fontSize = 12.sp,
                     color = IndigoPrimaryLight
                 )
@@ -237,15 +237,17 @@ fun UmeHubScreen(
                     subscription = subscription,
                     config = config,
                     catalog = billingCatalog,
+                    purchases = purchases,
                     isPlayReady = isPlayReady,
                     onPurchaseProduct = { item ->
                         if (activity != null) {
-                            UmeBillingService.launchPurchase(activity, item)
+                            UmeBillingService.launchPurchase(activity, item, subscription)
                         } else {
                             Toast.makeText(context, "Activity unavailable for Play checkout.", Toast.LENGTH_SHORT).show()
                         }
                     },
                     onRestorePurchases = { UmeBillingService.restoreAndSyncPurchases(silent = false) },
+                    onSyncStatus = { umeViewModel.syncSubscriptionNow(context) },
                     onManageSubscription = { sku ->
                         UmeBillingService.openPlaySubscriptionManagement(context, sku)
                     }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -404,7 +405,7 @@ fun AuthScreen(
                                                 accent = VibrantPurple
                                             )
                                             WelcomeHighlightRow(
-                                                icon = Icons.Default.TrendingUp,
+                                                icon = Icons.AutoMirrored.Filled.TrendingUp,
                                                 title = "Viral Hooks, Auditor & Affiliate Suite",
                                                 accent = ElectricBlue
                                             )

@@ -10,6 +10,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +44,7 @@ object FirebaseManager {
         val db = FirebaseFirestore.getInstance()
         try {
             val settings = FirebaseFirestoreSettings.Builder()
-                .setPersistenceEnabled(true)
+                .setLocalCacheSettings(PersistentCacheSettings.newBuilder().build())
                 .build()
             db.firestoreSettings = settings
         } catch (e: Exception) {
@@ -211,7 +212,15 @@ object FirebaseManager {
                     .set(profileData, SetOptions.merge())
                     .await()
 
-                Log.d(TAG, "Synced profile for ${profile.email} to Firestore")
+                com.example.data.remote.CloudRunPostgresRepository.syncAuthenticatedUser(
+                    displayName = profile.name,
+                    authProvider = profile.authProvider,
+                    appVersion = "19.0",
+                    isEmailVerified = profile.isEmailVerified,
+                    isGuest = profile.isGuest
+                )
+
+                Log.d(TAG, "Synced profile for ${profile.email} to Firestore & Cloud Run PostgreSQL")
             } catch (e: Exception) {
                 Log.w(TAG, "Offline profile sync fallback", e)
             }

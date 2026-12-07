@@ -18,6 +18,10 @@ export interface PlayPurchaseVerificationResult {
   subscriptionStatus?: SubscriptionStatus;
   verifiedAmountUsd?: number;
   currencyCode?: string;
+  trialActive?: boolean;
+  paymentIssue?: boolean;
+  linkedPurchaseToken?: string;
+  resolvedProductId?: string;
 }
 
 export type PlayApiVerifierFn = (
@@ -159,40 +163,92 @@ export async function verifyPlayPurchaseWithGoogleApi(
   const payload = (await resp.json()) as {
     subscriptionState?: string;
     latestOrderId?: string;
+    linkedPurchaseToken?: string;
+    canceledStateContext?: {
+      userInitiatedCancellation?: Record<string, unknown>;
+      systemInitiatedCancellation?: Record<string, unknown>;
+      developerInitiatedCancellation?: Record<string, unknown>;
+      replacementCancellation?: Record<string, unknown>;
+    };
     lineItems?: Array<{
       productId?: string;
       expiryTime?: string;
       autoRenewingPlan?: { autoRenewEnabled?: boolean };
+      offerDetails?: { offerId?: string; basePlanId?: string };
     }>;
   };
 
   const item = payload.lineItems?.find((li) => li.productId === req.productId) ?? payload.lineItems?.[0];
   const expiryTimeMs = item?.expiryTime ? Date.parse(item.expiryTime) : 0;
+  const nowMs = Date.now();
   const state = payload.subscriptionState ?? 'SUBSCRIPTION_STATE_UNSPECIFIED';
-  const activeStates = new Set([
-    'SUBSCRIPTION_STATE_ACTIVE',
-    'SUBSCRIPTION_STATE_IN_GRACE_PERIOD',
-  ]);
-  const isCanceled = state === 'SUBSCRIPTION_STATE_CANCELED';
-  const isExpired = state === 'SUBSCRIPTION_STATE_EXPIRED';
+  const offerIdLower = (item?.offerDetails?.offerId ?? '').toLowerCase();
+  const trialActive = offerIdLower.includes('trial') || offerIdLower.includes('free');
 
   let subscriptionStatus: SubscriptionStatus = 'ACTIVE';
-  if (isExpired) {
-    subscriptionStatus = 'EXPIRED';
-  } else if (isCanceled) {
-    subscriptionStatus = expiryTimeMs > Date.now() ? 'CANCELLED' : 'EXPIRED';
-  } else if (!activeStates.has(state)) {
-    subscriptionStatus = 'PENDING';
+  let valid = false;
+  let paymentIssue = false;
+
+  switch (state) {
+    case 'SUBSCRIPTION_STATE_ACTIVE':
+      subscriptionStatus = trialActive ? 'TRIALING' : 'ACTIVE';
+      valid = true;
+      break;
+    case 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD':
+      subscriptionStatus = 'GRACE_PERIOD';
+      paymentIssue = true;
+      valid = true;
+      break;
+    case 'SUBSCRIPTION_STATE_ON_HOLD':
+      subscriptionStatus = 'ON_HOLD';
+      paymentIssue = true;
+      valid = false;
+      break;
+    case 'SUBSCRIPTION_STATE_PAUSED':
+      subscriptionStatus = 'PAUSED';
+      paymentIssue = true;
+      valid = false;
+      break;
+    case 'SUBSCRIPTION_STATE_CANCELED':
+      if (expiryTimeMs > nowMs) {
+        subscriptionStatus = 'CANCELLED';
+        valid = true;
+      } else {
+        subscriptionStatus = 'EXPIRED';
+        valid = false;
+      }
+      break;
+    case 'SUBSCRIPTION_STATE_EXPIRED':
+      if (
+        payload.canceledStateContext?.developerInitiatedCancellation ||
+        payload.canceledStateContext?.systemInitiatedCancellation
+      ) {
+        subscriptionStatus = 'REVOKED';
+      } else {
+        subscriptionStatus = 'EXPIRED';
+      }
+      valid = false;
+      break;
+    case 'SUBSCRIPTION_STATE_PENDING':
+    case 'SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED':
+    default:
+      subscriptionStatus = state.includes('CANCELED') ? 'CANCELLED' : 'PENDING';
+      valid = false;
+      break;
   }
 
   return {
     verifiedWithPlayApi: true,
-    valid: activeStates.has(state) || (isCanceled && expiryTimeMs > Date.now()),
+    valid,
     reason: `Google Play subscriptionState=${state}`,
     orderId: payload.latestOrderId,
     autoRenewing: Boolean(item?.autoRenewingPlan?.autoRenewEnabled),
     expiryTimeMs: Number.isFinite(expiryTimeMs) ? expiryTimeMs : 0,
     subscriptionStatus,
+    trialActive,
+    paymentIssue,
+    linkedPurchaseToken: payload.linkedPurchaseToken,
+    resolvedProductId: item?.productId,
   };
 }
 

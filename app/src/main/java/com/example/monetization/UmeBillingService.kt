@@ -31,7 +31,35 @@ data class UmePlayProductItem(
     val amountUsdEstimate: Double = 0.0,
     val currencyCode: String = "USD",
     val productDetails: ProductDetails? = null,
-    val offerToken: String? = null
+    val offerToken: String? = null,
+    val planTier: UmePlanTier = UmePlanTier.FREE,
+    val hasFreeTrial: Boolean = false,
+    val freeTrialLabel: String = "",
+    val fallbackUsdPrice: String = ""
+)
+
+internal data class PlayPhaseInput(
+    val formattedPrice: String,
+    val priceAmountMicros: Long,
+    val priceCurrencyCode: String,
+    val billingPeriod: String
+)
+
+internal data class ExtractedOfferSummary(
+    val formattedPrice: String,
+    val amountUsdEstimate: Double,
+    val currencyCode: String,
+    val hasFreeTrial: Boolean,
+    val freeTrialLabel: String
+)
+
+internal data class SubscriptionProductSpec(
+    val productId: String,
+    val title: String,
+    val billingCycle: UmeBillingCycle,
+    val planTier: UmePlanTier,
+    val fallbackUsdPrice: String,
+    val fallbackUsdAmount: Double
 )
 
 sealed class UmeBillingEvent {
@@ -159,14 +187,92 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
         _isPlayReady.value = false
     }
 
-    private fun configuredSubscriptionSpecs(config: UmeMonetizationConfig): List<Triple<String, String, UmeBillingCycle>> {
+    @Volatile
+    private var latestActiveSubPurchaseToken: String? = null
+    @Volatile
+    private var latestActiveSubProductId: String? = null
+
+    private fun configuredSubscriptionSpecs(config: UmeMonetizationConfig): List<SubscriptionProductSpec> {
         val subs = config.subscriptionProducts
-        return listOf(
-            Triple(subs.proMonthlyProductId.trim(), "Pro Plan — Monthly", UmeBillingCycle.MONTHLY),
-            Triple(subs.proAnnualProductId.trim(), "Pro Plan — Annual", UmeBillingCycle.ANNUAL),
-            Triple(subs.businessMonthlyProductId.trim(), "Business Plan — Monthly", UmeBillingCycle.MONTHLY),
-            Triple(subs.businessAnnualProductId.trim(), "Business Plan — Annual", UmeBillingCycle.ANNUAL)
+        val basicId = subs.basicMonthlyProductId.trim().ifBlank { "basic_monthly_usd_3" }
+        val standardId = subs.standardMonthlyProductId.trim().ifBlank { "standard_monthly_usd_5" }
+        val premiumId = subs.premiumMonthlyProductId.trim().ifBlank { "premium_monthly_usd_10" }
+
+        val list = mutableListOf(
+            SubscriptionProductSpec(
+                productId = basicId,
+                title = "Basic Plan — \$3/month",
+                billingCycle = UmeBillingCycle.MONTHLY,
+                planTier = UmePlanTier.BASIC,
+                fallbackUsdPrice = "\$3.00 / month",
+                fallbackUsdAmount = 3.0
+            ),
+            SubscriptionProductSpec(
+                productId = standardId,
+                title = "Standard Plan — \$5/month",
+                billingCycle = UmeBillingCycle.MONTHLY,
+                planTier = UmePlanTier.STANDARD,
+                fallbackUsdPrice = "\$5.00 / month",
+                fallbackUsdAmount = 5.0
+            ),
+            SubscriptionProductSpec(
+                productId = premiumId,
+                title = "Premium Plan — \$10/month",
+                billingCycle = UmeBillingCycle.MONTHLY,
+                planTier = UmePlanTier.PREMIUM,
+                fallbackUsdPrice = "\$10.00 / month",
+                fallbackUsdAmount = 10.0
+            )
         )
+        if (subs.proMonthlyProductId.isNotBlank()) {
+            list.add(
+                SubscriptionProductSpec(
+                    productId = subs.proMonthlyProductId.trim(),
+                    title = "Pro Plan — Monthly",
+                    billingCycle = UmeBillingCycle.MONTHLY,
+                    planTier = UmePlanTier.PRO,
+                    fallbackUsdPrice = "\$5.00 / month",
+                    fallbackUsdAmount = 5.0
+                )
+            )
+        }
+        if (subs.proAnnualProductId.isNotBlank()) {
+            list.add(
+                SubscriptionProductSpec(
+                    productId = subs.proAnnualProductId.trim(),
+                    title = "Pro Plan — Annual",
+                    billingCycle = UmeBillingCycle.ANNUAL,
+                    planTier = UmePlanTier.PRO,
+                    fallbackUsdPrice = "\$50.00 / year",
+                    fallbackUsdAmount = 50.0
+                )
+            )
+        }
+        if (subs.businessMonthlyProductId.isNotBlank()) {
+            list.add(
+                SubscriptionProductSpec(
+                    productId = subs.businessMonthlyProductId.trim(),
+                    title = "Business Plan — Monthly",
+                    billingCycle = UmeBillingCycle.MONTHLY,
+                    planTier = UmePlanTier.BUSINESS,
+                    fallbackUsdPrice = "\$10.00 / month",
+                    fallbackUsdAmount = 10.0
+                )
+            )
+        }
+        if (subs.businessAnnualProductId.isNotBlank()) {
+            list.add(
+                SubscriptionProductSpec(
+                    productId = subs.businessAnnualProductId.trim(),
+                    title = "Business Plan — Annual",
+                    billingCycle = UmeBillingCycle.ANNUAL,
+                    planTier = UmePlanTier.BUSINESS,
+                    fallbackUsdPrice = "\$100.00 / year",
+                    fallbackUsdAmount = 100.0
+                )
+            )
+        }
+        return list.distinctBy { it.productId }
     }
 
     private fun configuredInAppSpecs(config: UmeMonetizationConfig): List<Triple<String, String, UmeBillingCycle>> {
@@ -178,18 +284,79 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
         )
     }
 
+    internal fun formatIsoBillingPeriod(isoPeriod: String): String {
+        val normalized = isoPeriod.trim().uppercase()
+        return when {
+            normalized == "P3D" -> "3-day"
+            normalized == "P7D" || normalized == "P1W" -> "7-day"
+            normalized == "P14D" || normalized == "P2W" -> "14-day"
+            normalized == "P1M" -> "1-month"
+            normalized.startsWith("P") && normalized.endsWith("D") -> {
+                val days = normalized.removePrefix("P").removeSuffix("D").toIntOrNull()
+                if (days != null && days > 0) "$days-day" else ""
+            }
+            normalized.startsWith("P") && normalized.endsWith("W") -> {
+                val weeks = normalized.removePrefix("P").removeSuffix("W").toIntOrNull()
+                if (weeks != null && weeks > 0) "${weeks * 7}-day" else ""
+            }
+            else -> ""
+        }
+    }
+
+    internal fun extractOfferSummaryFromPhases(
+        phases: List<PlayPhaseInput>,
+        fallbackUsdPrice: String,
+        fallbackUsdAmount: Double
+    ): ExtractedOfferSummary {
+        val recurringPhase = phases.lastOrNull() ?: phases.firstOrNull()
+        val trialPhase = phases.firstOrNull { it.priceAmountMicros == 0L }
+        val hasTrial = trialPhase != null
+        val trialLabel = if (trialPhase != null) {
+            val dur = formatIsoBillingPeriod(trialPhase.billingPeriod)
+            if (dur.isNotBlank()) "Includes $dur free trial" else "Free trial available"
+        } else {
+            ""
+        }
+        return ExtractedOfferSummary(
+            formattedPrice = recurringPhase?.formattedPrice?.takeIf { it.isNotBlank() } ?: fallbackUsdPrice,
+            amountUsdEstimate = if (recurringPhase != null && recurringPhase.priceAmountMicros > 0L) {
+                recurringPhase.priceAmountMicros / 1_000_000.0
+            } else {
+                fallbackUsdAmount
+            },
+            currencyCode = recurringPhase?.priceCurrencyCode?.takeIf { it.isNotBlank() } ?: "USD",
+            hasFreeTrial = hasTrial,
+            freeTrialLabel = trialLabel
+        )
+    }
+
+    internal fun computeReplacementMode(currentTier: UmePlanTier, targetTier: UmePlanTier): Int? {
+        if (currentTier == UmePlanTier.FREE || currentTier == targetTier) return null
+        return if (targetTier.effectiveRank >= currentTier.effectiveRank) {
+            BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_PRORATED_PRICE
+        } else {
+            BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.DEFERRED
+        }
+    }
+
     private fun rebuildUnqueriedCatalog(config: UmeMonetizationConfig) {
         val items = mutableListOf<UmePlayProductItem>()
-        for ((id, label, cycle) in configuredSubscriptionSpecs(config)) {
+        for (spec in configuredSubscriptionSpecs(config)) {
             items.add(
                 UmePlayProductItem(
-                    productId = id,
-                    title = label,
-                    description = if (id.isBlank()) "Configure Google Play Subscription ID in Admin Settings" else "Google Play Subscription ($id)",
-                    formattedPrice = if (id.isBlank()) "Not Configured" else "Play Store Price",
+                    productId = spec.productId,
+                    title = spec.title,
+                    description = "Monthly auto-renewing Google Play subscription (${spec.productId})",
+                    formattedPrice = spec.fallbackUsdPrice,
                     productType = ProductType.SUBS,
-                    billingCycle = cycle,
-                    isConfigured = id.isNotBlank()
+                    billingCycle = spec.billingCycle,
+                    isConfigured = spec.productId.isNotBlank(),
+                    amountUsdEstimate = spec.fallbackUsdAmount,
+                    currencyCode = "USD",
+                    planTier = spec.planTier,
+                    hasFreeTrial = false,
+                    freeTrialLabel = "",
+                    fallbackUsdPrice = spec.fallbackUsdPrice
                 )
             )
         }
@@ -213,7 +380,8 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
         val client = billingClient ?: return
         if (!client.isReady) return
 
-        val subIds = configuredSubscriptionSpecs(config).map { it.first }.filter { it.isNotBlank() }.distinct()
+        val subSpecs = configuredSubscriptionSpecs(config)
+        val subIds = subSpecs.map { it.productId }.filter { it.isNotBlank() }.distinct()
         val inappIds = configuredInAppSpecs(config).map { it.first }.filter { it.isNotBlank() }.distinct()
 
         scope.launch {
@@ -254,28 +422,41 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
             }
 
             val updated = mutableListOf<UmePlayProductItem>()
-            for ((id, label, cycle) in configuredSubscriptionSpecs(config)) {
-                val pd = detailsMap[id]
+            for (spec in subSpecs) {
+                val pd = detailsMap[spec.productId]
                 val offer = pd?.subscriptionOfferDetails
                     ?.firstOrNull { !it.pricingPhases.pricingPhaseList.isNullOrEmpty() }
                     ?: pd?.subscriptionOfferDetails?.firstOrNull()
-                val phases = offer?.pricingPhases?.pricingPhaseList.orEmpty()
-                val phase = phases.lastOrNull() ?: phases.firstOrNull()
-                val amountEstimate = (phase?.priceAmountMicros ?: 0L) / 1_000_000.0
-                val currency = phase?.priceCurrencyCode?.takeIf { it.isNotBlank() } ?: "USD"
+                val rawPhases = offer?.pricingPhases?.pricingPhaseList.orEmpty().map { p ->
+                    PlayPhaseInput(
+                        formattedPrice = p.formattedPrice,
+                        priceAmountMicros = p.priceAmountMicros,
+                        priceCurrencyCode = p.priceCurrencyCode,
+                        billingPeriod = p.billingPeriod
+                    )
+                }
+                val summary = extractOfferSummaryFromPhases(
+                    phases = rawPhases,
+                    fallbackUsdPrice = spec.fallbackUsdPrice,
+                    fallbackUsdAmount = spec.fallbackUsdAmount
+                )
                 updated.add(
                     UmePlayProductItem(
-                        productId = id,
-                        title = pd?.title ?: label,
-                        description = pd?.description ?: if (id.isBlank()) "Set Play Console Subscription ID in Monetization Settings" else "Google Play Subscription ($id)",
-                        formattedPrice = phase?.formattedPrice ?: if (id.isBlank()) "Not Configured" else "Awaiting Play Console",
+                        productId = spec.productId,
+                        title = pd?.title ?: spec.title,
+                        description = pd?.description ?: "Monthly auto-renewing Google Play subscription (${spec.productId})",
+                        formattedPrice = summary.formattedPrice,
                         productType = ProductType.SUBS,
-                        billingCycle = cycle,
-                        isConfigured = id.isNotBlank(),
-                        amountUsdEstimate = amountEstimate,
-                        currencyCode = currency,
+                        billingCycle = spec.billingCycle,
+                        isConfigured = spec.productId.isNotBlank(),
+                        amountUsdEstimate = summary.amountUsdEstimate,
+                        currencyCode = summary.currencyCode,
                         productDetails = pd,
-                        offerToken = offer?.offerToken
+                        offerToken = offer?.offerToken,
+                        planTier = spec.planTier,
+                        hasFreeTrial = summary.hasFreeTrial,
+                        freeTrialLabel = summary.freeTrialLabel,
+                        fallbackUsdPrice = spec.fallbackUsdPrice
                     )
                 )
             }
@@ -303,7 +484,11 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
         }
     }
 
-    fun launchPurchase(activity: Activity, item: UmePlayProductItem) {
+    fun launchPurchase(
+        activity: Activity,
+        item: UmePlayProductItem,
+        currentSubscription: UmeSubscription? = null
+    ) {
         if (!item.isConfigured || item.productId.isBlank()) {
             _events.tryEmit(
                 UmeBillingEvent.Error("Product ID is not configured yet. Set the Google Play SKU in Admin Monetization Settings.")
@@ -338,11 +523,28 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
             productParamsBuilder.setOfferToken(token)
         }
 
-        val flowParams = BillingFlowParams.newBuilder()
+        val flowBuilder = BillingFlowParams.newBuilder()
             .setProductDetailsParamsList(listOf(productParamsBuilder.build()))
-            .build()
 
-        val result = client.launchBillingFlow(activity, flowParams)
+        val oldToken = latestActiveSubPurchaseToken
+        val oldProductId = latestActiveSubProductId
+        if (item.productType == ProductType.SUBS &&
+            !oldToken.isNullOrBlank() &&
+            !oldProductId.isNullOrBlank() &&
+            oldProductId != item.productId
+        ) {
+            val currentTier = currentSubscription?.effectivePlanTier() ?: UmePlanTier.FREE
+            val replacementMode = computeReplacementMode(currentTier, item.planTier)
+                ?: BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_PRORATED_PRICE
+            flowBuilder.setSubscriptionUpdateParams(
+                BillingFlowParams.SubscriptionUpdateParams.newBuilder()
+                    .setOldPurchaseToken(oldToken)
+                    .setSubscriptionReplacementMode(replacementMode)
+                    .build()
+            )
+        }
+
+        val result = client.launchBillingFlow(activity, flowBuilder.build())
         if (result.responseCode != BillingResponseCode.OK) {
             _events.tryEmit(
                 UmeBillingEvent.Error("Unable to open Google Play checkout (code=${result.responseCode}): ${result.debugMessage}")
@@ -434,8 +636,26 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
     fun restoreAndSyncPurchases(silent: Boolean = false) {
         val client = billingClient
         if (client == null || !client.isReady) {
-            if (!silent) {
-                _events.tryEmit(UmeBillingEvent.Error("Google Play Store service is not available to restore purchases."))
+            scope.launch {
+                val synced = UmeBackendRepository.syncSubscriptionStatus()
+                if (synced is UmeApiResult.Success) {
+                    val (sub, wallet, _) = synced.data
+                    withContext(Dispatchers.Main) {
+                        AuthManager.applyServerMonetizationSnapshot(
+                            availableCredits = wallet.availableCredits,
+                            planTier = sub.effectivePlanTier().displayName
+                        )
+                    }
+                    if (!silent) {
+                        _events.tryEmit(
+                            UmeBillingEvent.Info(
+                                "Synced with backend (${sub.effectivePlanTier().displayName} • ${sub.status})."
+                            )
+                        )
+                    }
+                } else if (!silent) {
+                    _events.tryEmit(UmeBillingEvent.Error("Google Play Store service is not available to restore purchases."))
+                }
             }
             return
         }
@@ -446,9 +666,12 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
                 QueryPurchasesParams.newBuilder().setProductType(ProductType.SUBS).build()
             )
             if (subsRes.billingResult.responseCode == BillingResponseCode.OK) {
+                val activeSub = subsRes.purchasesList.firstOrNull { it.purchaseState == Purchase.PurchaseState.PURCHASED }
+                latestActiveSubPurchaseToken = activeSub?.purchaseToken
+                latestActiveSubProductId = activeSub?.products?.firstOrNull()
                 for (p in subsRes.purchasesList) {
                     if (p.purchaseState == Purchase.PurchaseState.PURCHASED) {
-                        verifyAndAcknowledgePurchase(p, ProductType.SUBS)
+                        verifyAndAcknowledgePurchase(p, ProductType.SUBS, silent = silent)
                         verifiedCount++
                     }
                 }
@@ -460,17 +683,30 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
             if (inappRes.billingResult.responseCode == BillingResponseCode.OK) {
                 for (p in inappRes.purchasesList) {
                     if (p.purchaseState == Purchase.PurchaseState.PURCHASED) {
-                        verifyAndAcknowledgePurchase(p, ProductType.INAPP)
+                        verifyAndAcknowledgePurchase(p, ProductType.INAPP, silent = silent)
                         verifiedCount++
                     }
                 }
+            }
+
+            when (val synced = UmeBackendRepository.syncSubscriptionStatus()) {
+                is UmeApiResult.Success -> {
+                    val (sub, wallet, _) = synced.data
+                    withContext(Dispatchers.Main) {
+                        AuthManager.applyServerMonetizationSnapshot(
+                            availableCredits = wallet.availableCredits,
+                            planTier = sub.effectivePlanTier().displayName
+                        )
+                    }
+                }
+                is UmeApiResult.Error -> Unit
             }
 
             if (!silent) {
                 _events.tryEmit(
                     UmeBillingEvent.Info(
                         if (verifiedCount > 0) "Synced $verifiedCount Play Store purchase(s) with server."
-                        else "No active Google Play purchases found to restore."
+                        else "Subscription status synced. No active Play Store purchases found."
                     )
                 )
             }
@@ -619,14 +855,14 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
                             withContext(Dispatchers.Main) {
                                 AuthManager.applyServerMonetizationSnapshot(
                                     availableCredits = synced.data.wallet.availableCredits,
-                                    planTier = synced.data.subscription.planTier.displayName
+                                    planTier = synced.data.subscription.effectivePlanTier().displayName
                                 )
                             }
                             if (!silent) {
                                 _events.tryEmit(
                                     UmeBillingEvent.VerifiedSuccess(
                                         productId = productId,
-                                        message = "Subscription synced (${synced.data.subscription.planTier.displayName} Plan). Wallet: ${synced.data.wallet.availableCredits} credits.",
+                                        message = "Subscription synced (${synced.data.subscription.effectivePlanTier().displayName} Plan). Wallet: ${synced.data.wallet.availableCredits} credits.",
                                         wallet = synced.data.wallet,
                                         subscription = synced.data.subscription
                                     )
@@ -646,6 +882,10 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
             }
             is UmeApiResult.Success -> {
                 val (tx, wallet, sub) = serverResult.data
+                if (productType == ProductType.SUBS) {
+                    latestActiveSubPurchaseToken = purchase.purchaseToken
+                    latestActiveSubProductId = productId
+                }
                 if (isConsumable) {
                     withContext(Dispatchers.IO) {
                         client.consumePurchase(
@@ -662,13 +902,13 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
                 withContext(Dispatchers.Main) {
                     AuthManager.applyServerMonetizationSnapshot(
                         availableCredits = wallet.availableCredits,
-                        planTier = sub.planTier.displayName
+                        planTier = sub.effectivePlanTier().displayName
                     )
                 }
                 _events.tryEmit(
                     UmeBillingEvent.VerifiedSuccess(
                         productId = productId,
-                        message = "Purchase verified (${sub.planTier.displayName} • ${tx.verificationStatus}). Wallet: ${wallet.availableCredits} credits.",
+                        message = "Purchase verified (${sub.effectivePlanTier().displayName} • ${tx.verificationStatus}). Wallet: ${wallet.availableCredits} credits.",
                         wallet = wallet,
                         subscription = sub
                     )

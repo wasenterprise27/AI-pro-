@@ -39,6 +39,9 @@ exports.hashToken = hashToken;
 exports.requireAuth = requireAuth;
 exports.isAuthorizedAdmin = isAuthorizedAdmin;
 exports.assertAdminAccess = assertAdminAccess;
+exports.getEffectiveTierAndExpiry = getEffectiveTierAndExpiry;
+exports.getDailyLimitForTier = getDailyLimitForTier;
+exports.resolvePlanFromProductId = resolvePlanFromProductId;
 const crypto = __importStar(require("crypto"));
 const admobSsvVerifier_1 = require("./admobSsvVerifier");
 const playVerifier_1 = require("./playVerifier");
@@ -106,6 +109,33 @@ async function incrementAllPeriodReports(store, timestampMs, deltas) {
     ]);
 }
 function getEffectiveTierAndExpiry(sub, nowMs = Date.now()) {
+    if (sub.status === 'REVOKED') {
+        return {
+            ...sub,
+            planTier: 'FREE',
+            status: 'REVOKED',
+            autoRenewing: false,
+            paymentIssue: false,
+            priorityProcessing: false,
+        };
+    }
+    if (sub.status === 'ON_HOLD' || sub.status === 'PAUSED') {
+        return {
+            ...sub,
+            planTier: 'FREE',
+            paymentIssue: true,
+            priorityProcessing: false,
+        };
+    }
+    if (sub.status === 'EXPIRED') {
+        return {
+            ...sub,
+            planTier: 'FREE',
+            status: 'EXPIRED',
+            autoRenewing: false,
+            priorityProcessing: false,
+        };
+    }
     if (sub.planTier !== 'FREE' &&
         sub.billingCycle !== 'LIFETIME' &&
         sub.currentPeriodEndMs > 0 &&
@@ -115,19 +145,110 @@ function getEffectiveTierAndExpiry(sub, nowMs = Date.now()) {
             planTier: 'FREE',
             status: 'EXPIRED',
             autoRenewing: false,
+            priorityProcessing: false,
+            lastStatusReason: 'Subscription period ended.',
         };
     }
-    return sub;
+    if (sub.planTier === 'FREE') {
+        return {
+            ...sub,
+            priorityProcessing: false,
+        };
+    }
+    return {
+        ...sub,
+        priceUsdMonthly: sub.priceUsdMonthly ?? (0, types_1.getUsdMonthlyPriceForTier)(sub.planTier),
+        priorityProcessing: (0, types_1.normalizePlanTierRank)(sub.planTier) >= 3,
+    };
 }
 function getDailyLimitForTier(config, tier) {
     switch (tier) {
+        case 'PREMIUM':
+            return config.premiumDailyAiLimit ?? config.businessDailyAiLimit;
         case 'BUSINESS':
             return config.businessDailyAiLimit;
+        case 'STANDARD':
+            return config.standardDailyAiLimit ?? config.proDailyAiLimit;
         case 'PRO':
             return config.proDailyAiLimit;
+        case 'BASIC':
+            return config.basicDailyAiLimit ?? 50;
         default:
             return config.freeDailyAiLimit;
     }
+}
+function resolvePlanFromProductId(productId, productType, requestedCycle, config) {
+    const trimmedId = productId.trim();
+    const normalized = trimmedId.toLowerCase();
+    let cycle = requestedCycle;
+    if (trimmedId === config.iapProducts.credits100ProductId || normalized.includes('credits')) {
+        return { creditsGranted: 100, planGranted: 'NONE', resolvedCycle: cycle };
+    }
+    if ((config.subscriptionProducts.premiumMonthlyProductId &&
+        trimmedId === config.subscriptionProducts.premiumMonthlyProductId) ||
+        normalized.includes('premium')) {
+        if (cycle === 'NONE') {
+            cycle = normalized.includes('annual') || normalized.includes('year') ? 'ANNUAL' : 'MONTHLY';
+        }
+        return { creditsGranted: 1000, planGranted: 'PREMIUM', resolvedCycle: cycle };
+    }
+    if (trimmedId === config.iapProducts.businessPassProductId ||
+        (config.subscriptionProducts.businessMonthlyProductId &&
+            trimmedId === config.subscriptionProducts.businessMonthlyProductId) ||
+        (config.subscriptionProducts.businessAnnualProductId &&
+            trimmedId === config.subscriptionProducts.businessAnnualProductId) ||
+        normalized.includes('business') ||
+        normalized.includes('agency') ||
+        normalized.includes('enterprise') ||
+        normalized.includes('vip')) {
+        if (cycle === 'NONE') {
+            cycle =
+                trimmedId === config.iapProducts.businessPassProductId || normalized.includes('lifetime')
+                    ? 'LIFETIME'
+                    : trimmedId === config.subscriptionProducts.businessAnnualProductId ||
+                        normalized.includes('annual') ||
+                        normalized.includes('year')
+                        ? 'ANNUAL'
+                        : 'MONTHLY';
+        }
+        return { creditsGranted: 1000, planGranted: 'BUSINESS', resolvedCycle: cycle };
+    }
+    if ((config.subscriptionProducts.standardMonthlyProductId &&
+        trimmedId === config.subscriptionProducts.standardMonthlyProductId) ||
+        normalized.includes('standard')) {
+        if (cycle === 'NONE') {
+            cycle = normalized.includes('annual') || normalized.includes('year') ? 'ANNUAL' : 'MONTHLY';
+        }
+        return { creditsGranted: 300, planGranted: 'STANDARD', resolvedCycle: cycle };
+    }
+    if ((config.subscriptionProducts.basicMonthlyProductId &&
+        trimmedId === config.subscriptionProducts.basicMonthlyProductId) ||
+        normalized.includes('basic')) {
+        if (cycle === 'NONE') {
+            cycle = normalized.includes('annual') || normalized.includes('year') ? 'ANNUAL' : 'MONTHLY';
+        }
+        return { creditsGranted: 100, planGranted: 'BASIC', resolvedCycle: cycle };
+    }
+    if (trimmedId === config.iapProducts.proLifetimeProductId ||
+        (config.subscriptionProducts.proMonthlyProductId &&
+            trimmedId === config.subscriptionProducts.proMonthlyProductId) ||
+        (config.subscriptionProducts.proAnnualProductId &&
+            trimmedId === config.subscriptionProducts.proAnnualProductId) ||
+        normalized.includes('pro') ||
+        productType === 'SUBS') {
+        if (cycle === 'NONE') {
+            cycle =
+                trimmedId === config.iapProducts.proLifetimeProductId || normalized.includes('lifetime')
+                    ? 'LIFETIME'
+                    : trimmedId === config.subscriptionProducts.proAnnualProductId ||
+                        normalized.includes('annual') ||
+                        normalized.includes('year')
+                        ? 'ANNUAL'
+                        : 'MONTHLY';
+        }
+        return { creditsGranted: 250, planGranted: 'PRO', resolvedCycle: cycle };
+    }
+    throw new types_1.UmeServiceError(400, 'UNKNOWN_PRODUCT_ID', `Product ID "${productId}" is not configured in monetization_config.`);
 }
 class UmeMonetizationService {
     constructor(store, playVerifier = playVerifier_1.verifyPlayPurchaseWithGoogleApi, ssvKeyLookup) {
@@ -348,72 +469,31 @@ class UmeMonetizationService {
         }
         const config = await this.store.getConfig();
         const nowMs = Date.now();
-        let creditsGranted = 0;
-        let planGranted = 'NONE';
-        let resolvedCycle = input.billingCycle;
-        const normalizedProductId = input.productId.trim().toLowerCase();
-        if (input.productId === config.iapProducts.credits100ProductId || normalizedProductId.includes('credits')) {
-            creditsGranted = 100;
-        }
-        else if (input.productId === config.iapProducts.businessPassProductId ||
-            input.productId === config.subscriptionProducts.businessMonthlyProductId ||
-            input.productId === config.subscriptionProducts.businessAnnualProductId ||
-            normalizedProductId.includes('business') ||
-            normalizedProductId.includes('agency') ||
-            normalizedProductId.includes('enterprise') ||
-            normalizedProductId.includes('vip')) {
-            planGranted = 'BUSINESS';
-            if (resolvedCycle === 'NONE') {
-                resolvedCycle =
-                    input.productId === config.iapProducts.businessPassProductId || normalizedProductId.includes('lifetime')
-                        ? 'LIFETIME'
-                        : input.productId === config.subscriptionProducts.businessAnnualProductId ||
-                            normalizedProductId.includes('annual') ||
-                            normalizedProductId.includes('year')
-                            ? 'ANNUAL'
-                            : 'MONTHLY';
-            }
-            creditsGranted = 1000;
-        }
-        else if (input.productId === config.iapProducts.proLifetimeProductId ||
-            input.productId === config.subscriptionProducts.proMonthlyProductId ||
-            input.productId === config.subscriptionProducts.proAnnualProductId ||
-            normalizedProductId.includes('pro') ||
-            input.productType === 'SUBS') {
-            // Any valid Play SUBS purchase unlocks Pro membership (with Annual/Monthly cycle inference)
-            // even if admin has not manually typed the SKU into monetization_config yet.
-            planGranted = 'PRO';
-            if (resolvedCycle === 'NONE') {
-                resolvedCycle =
-                    input.productId === config.iapProducts.proLifetimeProductId || normalizedProductId.includes('lifetime')
-                        ? 'LIFETIME'
-                        : input.productId === config.subscriptionProducts.proAnnualProductId ||
-                            normalizedProductId.includes('annual') ||
-                            normalizedProductId.includes('year')
-                            ? 'ANNUAL'
-                            : 'MONTHLY';
-            }
-            creditsGranted = 250;
-        }
-        else {
-            throw new types_1.UmeServiceError(400, 'UNKNOWN_PRODUCT_ID', `Product ID "${input.productId}" is not configured in monetization_config.`);
-        }
+        const effectiveProductId = playCheck.resolvedProductId?.trim() || input.productId;
+        const { creditsGranted, planGranted, resolvedCycle } = resolvePlanFromProductId(effectiveProductId, input.productType, input.billingCycle, config);
         let subscriptionUpdate;
         if (planGranted !== 'NONE') {
             const expiryMs = playCheck.expiryTimeMs && playCheck.expiryTimeMs > 0
                 ? playCheck.expiryTimeMs
                 : nowMs + (0, playVerifier_1.inferCycleDurationMs)(resolvedCycle);
-            subscriptionUpdate = {
+            const rawStatus = playCheck.subscriptionStatus ?? 'ACTIVE';
+            const candidateSub = {
                 userId: auth.uid,
                 planTier: planGranted,
                 billingCycle: resolvedCycle,
-                status: playCheck.subscriptionStatus ?? 'ACTIVE',
-                productId: input.productId,
+                status: rawStatus,
+                productId: effectiveProductId,
                 autoRenewing: playCheck.autoRenewing ?? input.productType === 'SUBS',
                 currentPeriodEndMs: expiryMs,
                 lastVerifiedAtMs: nowMs,
                 purchaseTokenHash: tokenHash,
+                priceUsdMonthly: (0, types_1.getUsdMonthlyPriceForTier)(planGranted),
+                trialActive: Boolean(playCheck.trialActive),
+                paymentIssue: Boolean(playCheck.paymentIssue),
+                priorityProcessing: (0, types_1.normalizePlanTierRank)(planGranted) >= 3,
+                lastStatusReason: playCheck.reason,
             };
+            subscriptionUpdate = getEffectiveTierAndExpiry(candidateSub, nowMs);
         }
         // Only count verified payment USD in revenue_reports when verified via Google Play API
         const verifiedUsd = playCheck.verifiedWithPlayApi
@@ -422,7 +502,7 @@ class UmeMonetizationService {
         const purchase = {
             txId: `ptx_${crypto.randomUUID()}`,
             userId: auth.uid,
-            productId: input.productId,
+            productId: effectiveProductId,
             productType: input.productType,
             billingCycle: resolvedCycle,
             orderId: playCheck.orderId || input.orderId || `pending_${tokenHash.slice(0, 12)}`,
@@ -445,6 +525,18 @@ class UmeMonetizationService {
             txId: `wtx_${crypto.randomUUID()}`,
             nowMs,
         });
+        if (subscriptionUpdate && input.productType === 'SUBS') {
+            await this.store.saveSubscriptionToken({
+                tokenHash,
+                userId: auth.uid,
+                productId: effectiveProductId,
+                packageName: input.packageName,
+                purchaseToken: input.purchaseToken,
+                planTier: planGranted === 'NONE' ? subscriptionUpdate.planTier : planGranted,
+                status: subscriptionUpdate.status,
+                updatedAtMs: nowMs,
+            });
+        }
         await incrementAllPeriodReports(this.store, nowMs, {
             subscriptionPurchases: input.productType === 'SUBS' ? 1 : 0,
             inAppPurchases: input.productType === 'INAPP' ? 1 : 0,
@@ -452,6 +544,266 @@ class UmeMonetizationService {
             verifiedIapRevenueUsd: input.productType === 'INAPP' ? verifiedUsd : 0,
         });
         return txResult;
+    }
+    async syncSubscriptionStatus(authInput) {
+        const auth = requireAuth(authInput);
+        const nowMs = Date.now();
+        const [config, wallet, rawSub, tokenRec] = await Promise.all([
+            this.store.getConfig(),
+            this.store.getOrCreateWallet(auth.uid),
+            this.store.getOrCreateSubscription(auth.uid),
+            this.store.getLatestSubscriptionTokenForUser(auth.uid),
+        ]);
+        let candidateSub = rawSub;
+        let syncedWithPlayApi = false;
+        if (tokenRec && rawSub.billingCycle !== 'LIFETIME') {
+            const playCheck = await this.playVerifier({
+                packageName: tokenRec.packageName || EXPECTED_PACKAGE_NAME,
+                productId: tokenRec.productId || rawSub.productId,
+                productType: 'SUBS',
+                purchaseToken: tokenRec.purchaseToken,
+            });
+            if (playCheck.verifiedWithPlayApi) {
+                syncedWithPlayApi = true;
+                const resolvedProduct = playCheck.resolvedProductId?.trim() || tokenRec.productId;
+                const planResolved = resolvePlanFromProductId(resolvedProduct, 'SUBS', rawSub.billingCycle === 'NONE' ? 'MONTHLY' : rawSub.billingCycle, config);
+                const nextTier = planResolved.planGranted === 'NONE' ? rawSub.planTier : planResolved.planGranted;
+                const nextStatus = playCheck.subscriptionStatus ?? rawSub.status;
+                candidateSub = {
+                    ...rawSub,
+                    planTier: nextTier,
+                    billingCycle: planResolved.resolvedCycle,
+                    productId: resolvedProduct,
+                    status: nextStatus,
+                    autoRenewing: playCheck.autoRenewing ?? rawSub.autoRenewing,
+                    currentPeriodEndMs: playCheck.expiryTimeMs && playCheck.expiryTimeMs > 0
+                        ? playCheck.expiryTimeMs
+                        : rawSub.currentPeriodEndMs,
+                    lastVerifiedAtMs: nowMs,
+                    trialActive: Boolean(playCheck.trialActive),
+                    paymentIssue: Boolean(playCheck.paymentIssue),
+                    priceUsdMonthly: (0, types_1.getUsdMonthlyPriceForTier)(nextTier),
+                    priorityProcessing: (0, types_1.normalizePlanTierRank)(nextTier) >= 3,
+                    lastStatusReason: playCheck.reason,
+                };
+                if (nextStatus === 'REVOKED') {
+                    await this.store.markPurchaseRevoked(tokenRec.tokenHash, nowMs);
+                }
+                await this.store.saveSubscriptionToken({
+                    ...tokenRec,
+                    productId: resolvedProduct,
+                    planTier: nextTier,
+                    status: nextStatus,
+                    updatedAtMs: nowMs,
+                });
+            }
+        }
+        const effectiveSub = getEffectiveTierAndExpiry(candidateSub, nowMs);
+        if (syncedWithPlayApi ||
+            effectiveSub.status !== rawSub.status ||
+            effectiveSub.planTier !== rawSub.planTier ||
+            effectiveSub.priorityProcessing !== rawSub.priorityProcessing) {
+            await this.store.saveSubscription(effectiveSub);
+        }
+        const keys = getPeriodKeys(nowMs);
+        const usage = await this.store.getDailyUsage(auth.uid, keys.dateKey);
+        return {
+            subscription: effectiveSub,
+            wallet,
+            syncedWithPlayApi,
+            dailyUsage: {
+                dateKey: keys.dateKey,
+                used: usage?.generationsUsed ?? 0,
+                limit: getDailyLimitForTier(config, effectiveSub.planTier),
+            },
+        };
+    }
+    /**
+     * Handles Google Play Real-Time Developer Notifications (RTDN) via Cloud Pub/Sub HTTP push
+     * or direct notification JSON for renewals, cancellations, payment holds, expirations, and refunds.
+     */
+    async handlePlayRtdnNotification(rawBody) {
+        let payloadObj = {};
+        if (rawBody && typeof rawBody === 'object') {
+            const rec = rawBody;
+            const pubSubMsg = rec.message;
+            if (pubSubMsg?.data && typeof pubSubMsg.data === 'string') {
+                try {
+                    const decoded = Buffer.from(pubSubMsg.data, 'base64').toString('utf8');
+                    payloadObj = JSON.parse(decoded);
+                }
+                catch {
+                    throw new types_1.UmeServiceError(400, 'INVALID_RTDN_PAYLOAD', 'Invalid base64 RTDN Pub/Sub message.');
+                }
+            }
+            else {
+                payloadObj = rec;
+            }
+        }
+        const packageName = String(payloadObj.packageName ?? '').trim();
+        if (packageName && packageName !== EXPECTED_PACKAGE_NAME) {
+            throw new types_1.UmeServiceError(403, 'PACKAGE_MISMATCH', `Unexpected RTDN package ${packageName}.`);
+        }
+        const nowMs = Date.now();
+        const voided = payloadObj.voidedPurchaseNotification;
+        if (voided?.purchaseToken) {
+            const tokenHash = hashToken(voided.purchaseToken);
+            const tokenRec = await this.store.getSubscriptionToken(tokenHash);
+            await this.store.markPurchaseRevoked(tokenHash, nowMs);
+            if (!tokenRec) {
+                return {
+                    processed: true,
+                    userId: '',
+                    status: 'REVOKED',
+                    message: 'Voided purchase marked revoked (no active subscription token mapped).',
+                };
+            }
+            const existingSub = await this.store.getOrCreateSubscription(tokenRec.userId);
+            const revokedSub = getEffectiveTierAndExpiry({
+                ...existingSub,
+                status: 'REVOKED',
+                autoRenewing: false,
+                paymentIssue: false,
+                lastVerifiedAtMs: nowMs,
+                lastStatusReason: 'Refunded / voided in Google Play',
+            }, nowMs);
+            await Promise.all([
+                this.store.saveSubscription(revokedSub),
+                this.store.saveSubscriptionToken({
+                    ...tokenRec,
+                    status: 'REVOKED',
+                    updatedAtMs: nowMs,
+                }),
+            ]);
+            return {
+                processed: true,
+                userId: tokenRec.userId,
+                status: 'REVOKED',
+                message: 'Subscription revoked following Google Play refund notification.',
+            };
+        }
+        const subNotif = payloadObj.subscriptionNotification;
+        if (!subNotif?.purchaseToken) {
+            return {
+                processed: false,
+                userId: '',
+                status: 'IGNORED',
+                message: 'RTDN test or non-subscription event acknowledged.',
+            };
+        }
+        const tokenHash = hashToken(subNotif.purchaseToken);
+        const tokenRec = await this.store.getSubscriptionToken(tokenHash);
+        if (!tokenRec) {
+            return {
+                processed: false,
+                userId: '',
+                status: 'IGNORED',
+                message: 'No user mapped to RTDN purchase token.',
+            };
+        }
+        const [config, existingSub] = await Promise.all([
+            this.store.getConfig(),
+            this.store.getOrCreateSubscription(tokenRec.userId),
+        ]);
+        const productId = subNotif.subscriptionId?.trim() || tokenRec.productId;
+        const playCheck = await this.playVerifier({
+            packageName: EXPECTED_PACKAGE_NAME,
+            productId,
+            productType: 'SUBS',
+            purchaseToken: subNotif.purchaseToken,
+        });
+        const planResolved = resolvePlanFromProductId(playCheck.resolvedProductId?.trim() || productId, 'SUBS', existingSub.billingCycle === 'NONE' ? 'MONTHLY' : existingSub.billingCycle, config);
+        const activeTier = planResolved.planGranted === 'NONE' ? tokenRec.planTier : planResolved.planGranted;
+        let nextStatus = existingSub.status;
+        let nextAutoRenew = existingSub.autoRenewing;
+        let nextExpiry = existingSub.currentPeriodEndMs;
+        let nextPaymentIssue = Boolean(existingSub.paymentIssue);
+        let reason = `Play RTDN event type=${subNotif.notificationType ?? 'unknown'}`;
+        if (playCheck.verifiedWithPlayApi && playCheck.subscriptionStatus) {
+            nextStatus = playCheck.subscriptionStatus;
+            nextAutoRenew = playCheck.autoRenewing ?? nextAutoRenew;
+            if (playCheck.expiryTimeMs && playCheck.expiryTimeMs > 0) {
+                nextExpiry = playCheck.expiryTimeMs;
+            }
+            nextPaymentIssue = Boolean(playCheck.paymentIssue);
+            reason = playCheck.reason;
+        }
+        else {
+            switch (subNotif.notificationType) {
+                case 1: // RECOVERED
+                case 2: // RENEWED
+                case 7: // RESTARTED
+                case 4: // PURCHASED
+                    nextStatus = 'ACTIVE';
+                    nextAutoRenew = true;
+                    nextPaymentIssue = false;
+                    nextExpiry = Math.max(nextExpiry, nowMs) + (0, playVerifier_1.inferCycleDurationMs)(planResolved.resolvedCycle);
+                    break;
+                case 3: // CANCELED
+                    nextStatus = nextExpiry > nowMs ? 'CANCELLED' : 'EXPIRED';
+                    nextAutoRenew = false;
+                    break;
+                case 5: // ON_HOLD
+                    nextStatus = 'ON_HOLD';
+                    nextPaymentIssue = true;
+                    break;
+                case 6: // IN_GRACE_PERIOD
+                    nextStatus = 'GRACE_PERIOD';
+                    nextPaymentIssue = true;
+                    break;
+                case 10: // PAUSED
+                    nextStatus = 'PAUSED';
+                    nextPaymentIssue = true;
+                    break;
+                case 12: // REVOKED
+                    nextStatus = 'REVOKED';
+                    nextAutoRenew = false;
+                    nextPaymentIssue = false;
+                    break;
+                case 13: // EXPIRED
+                    nextStatus = 'EXPIRED';
+                    nextAutoRenew = false;
+                    nextPaymentIssue = false;
+                    break;
+                default:
+                    break;
+            }
+        }
+        if (nextStatus === 'REVOKED') {
+            await this.store.markPurchaseRevoked(tokenHash, nowMs);
+        }
+        const effectiveSub = getEffectiveTierAndExpiry({
+            ...existingSub,
+            planTier: activeTier,
+            billingCycle: planResolved.resolvedCycle,
+            productId: playCheck.resolvedProductId?.trim() || productId,
+            status: nextStatus,
+            autoRenewing: nextAutoRenew,
+            currentPeriodEndMs: nextExpiry,
+            lastVerifiedAtMs: nowMs,
+            purchaseTokenHash: tokenHash,
+            priceUsdMonthly: (0, types_1.getUsdMonthlyPriceForTier)(activeTier),
+            trialActive: Boolean(playCheck.trialActive),
+            paymentIssue: nextPaymentIssue,
+            priorityProcessing: (0, types_1.normalizePlanTierRank)(activeTier) >= 3,
+            lastStatusReason: reason,
+        }, nowMs);
+        await Promise.all([
+            this.store.saveSubscription(effectiveSub),
+            this.store.saveSubscriptionToken({
+                ...tokenRec,
+                productId: effectiveSub.productId,
+                planTier: activeTier,
+                status: effectiveSub.status,
+                updatedAtMs: nowMs,
+            }),
+        ]);
+        return {
+            processed: true,
+            userId: tokenRec.userId,
+            status: effectiveSub.status,
+            message: reason,
+        };
     }
     async recordAdEvent(authInput, rawBody) {
         const auth = requireAuth(authInput);
@@ -755,8 +1107,20 @@ class UmeMonetizationService {
         }
         const existing = await this.store.getConfig();
         const updated = {
-            configId: 'global',
+            ...existing,
             ...parsed.data,
+            configId: 'global',
+            basicDailyAiLimit: parsed.data.basicDailyAiLimit ?? existing.basicDailyAiLimit,
+            standardDailyAiLimit: parsed.data.standardDailyAiLimit ?? existing.standardDailyAiLimit,
+            premiumDailyAiLimit: parsed.data.premiumDailyAiLimit ?? existing.premiumDailyAiLimit,
+            subscriptionProducts: {
+                ...existing.subscriptionProducts,
+                ...parsed.data.subscriptionProducts,
+            },
+            iapProducts: {
+                ...existing.iapProducts,
+                ...parsed.data.iapProducts,
+            },
             videoStudioCosts: parsed.data.videoStudioCosts ?? existing.videoStudioCosts,
             updatedAtMs: Date.now(),
             updatedByUid: adminAuth.uid,
@@ -806,6 +1170,9 @@ class UmeMonetizationService {
                 planTier,
                 status: 'ACTIVE',
                 billingCycle: planTier === 'FREE' ? 'NONE' : subscription.billingCycle === 'NONE' ? 'MONTHLY' : subscription.billingCycle,
+                priceUsdMonthly: (0, types_1.getUsdMonthlyPriceForTier)(planTier),
+                priorityProcessing: (0, types_1.normalizePlanTierRank)(planTier) >= 3,
+                paymentIssue: false,
                 lastVerifiedAtMs: nowMs,
             };
             await this.store.saveSubscription(subscription);

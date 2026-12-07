@@ -22,6 +22,26 @@ function createTestEnv(params?: { fetchFn?: FetchFn; configureKeys?: boolean }) 
   return { umeStore, vsStore, service };
 }
 
+async function seedSubscriptionTier(
+  umeStore: InMemoryUmeStore,
+  userId: string,
+  planTier: 'FREE' | 'BASIC' | 'STANDARD' | 'PREMIUM',
+  status: 'ACTIVE' | 'EXPIRED' | 'ON_HOLD' = 'ACTIVE'
+) {
+  await umeStore.saveSubscription({
+    userId,
+    planTier,
+    billingCycle: planTier === 'FREE' ? 'NONE' : 'MONTHLY',
+    status,
+    productId:
+      planTier === 'FREE' ? '' : `${planTier.toLowerCase()}_monthly_usd_${planTier === 'BASIC' ? 3 : planTier === 'STANDARD' ? 5 : 10}`,
+    autoRenewing: status === 'ACTIVE',
+    currentPeriodEndMs: Date.now() + (status === 'EXPIRED' ? -60_000 : 30 * 86400_000),
+    lastVerifiedAtMs: Date.now(),
+    purchaseTokenHash: `tok_${userId}_${planTier}`,
+  });
+}
+
 const CREATOR: UmeAuthContext = {
   uid: 'creator_user_1',
   email: 'creator1@example.com',
@@ -194,7 +214,8 @@ test('storyboard generation -> edit resets draft -> explicit approval -> video j
   assert.equal(veoStatus?.configured, true);
   assert.equal(veoStatus?.maskedKeyHint, 'Configured (...9999)');
 
-  // Seed wallet: 10 reward + 15 purchased = 25 credits
+  // Seed PREMIUM ($10/mo) subscription + wallet (10 reward + 15 purchased = 25 credits)
+  await seedSubscriptionTier(umeStore, CREATOR.uid, 'PREMIUM');
   const w = await umeStore.getOrCreateWallet(CREATOR.uid);
   await umeStore.saveWallet({
     ...w,
@@ -264,6 +285,7 @@ test('storyboard generation -> edit resets draft -> explicit approval -> video j
   });
   assert.equal(created.job.status, 'PROCESSING');
   assert.equal(created.job.creditStatus, 'RESERVED');
+  assert.equal(created.job.priorityProcessing, true);
   assert.equal(created.wallet.availableCredits, 10);
 
   // 5. Retry same idempotencyKey returns existing job without double charging!
@@ -343,6 +365,7 @@ test('failed provider polling automatically refunds exact reward and purchased c
     apiKey: 'AIzaTestKey1234',
   });
 
+  await seedSubscriptionTier(umeStore, CREATOR.uid, 'STANDARD');
   // Wallet: 4 reward + 10 purchased = 14 credits. text_to_video costs 10 (deducts 4 reward + 6 purchased)
   const w = await umeStore.getOrCreateWallet(CREATOR.uid);
   await umeStore.saveWallet({
@@ -487,6 +510,7 @@ test('folder, project, report, and admin job refund lifecycle work end to end', 
   });
   assert.equal(proj.folderId, folder.folderId);
 
+  await seedSubscriptionTier(umeStore, CREATOR.uid, 'PREMIUM');
   const w = await umeStore.getOrCreateWallet(CREATOR.uid);
   await umeStore.saveWallet({ ...w, availableCredits: 30, rewardCredits: 30, lifetimeEarnedCredits: 30 });
 
@@ -524,4 +548,74 @@ test('folder, project, report, and admin job refund lifecycle work end to end', 
   });
   assert.equal(resolvedReport.status, 'RESOLVED');
 });
+
+test('USD tier gates restrict FREE/BASIC from Video Generator, STANDARD from Video Director, and EXPIRED accounts automatically', async () => {
+  const { umeStore, service } = createTestEnv();
+  await service.adminSaveProviderConfig(ADMIN, {
+    providerId: 'google_veo_gemini',
+    type: 'VIDEO',
+    displayName: 'Google Veo (Gemini API)',
+    enabled: true,
+    modelId: 'veo-2.0-generate-001',
+    priority: 1,
+    apiKey: 'AIzaTestVeoGateKey',
+  });
+  const w = await umeStore.getOrCreateWallet(CREATOR.uid);
+  await umeStore.saveWallet({ ...w, availableCredits: 50, purchasedCredits: 50 });
+
+  // 1. BASIC ($3) cannot use Video Generator or Video Director
+  await seedSubscriptionTier(umeStore, CREATOR.uid, 'BASIC');
+  const basicCaps = await service.getCapabilities(CREATOR);
+  assert.equal(basicCaps.videoGeneratorUnlocked, false);
+  assert.equal(basicCaps.videoDirectorUnlocked, false);
+  await assert.rejects(
+    () =>
+      service.createVideoJob(CREATOR, {
+        idempotencyKey: 'idem_gate_basic_1',
+        providerId: 'google_veo_gemini',
+        workflow: 'text_to_video',
+        prompt: 'Sunset beach drone shot',
+        aspectRatio: '9:16',
+        resolution: 'hd',
+        durationSeconds: 5,
+      }),
+    (e: unknown) => e instanceof UmeServiceError && e.statusCode === 403 && e.code === 'SUBSCRIPTION_UPGRADE_REQUIRED'
+  );
+
+  // 2. STANDARD ($5) unlocks Video Generator, blocks Video Director
+  await seedSubscriptionTier(umeStore, CREATOR.uid, 'STANDARD');
+  const stdCaps = await service.getCapabilities(CREATOR);
+  assert.equal(stdCaps.videoGeneratorUnlocked, true);
+  assert.equal(stdCaps.videoDirectorUnlocked, false);
+  assert.equal(stdCaps.priorityProcessing, false);
+  await assert.rejects(
+    () =>
+      service.generateStoryboard(CREATOR, {
+        workflow: 'product_to_video',
+        ideaOrScript: 'Studio sneaker reveal',
+      }),
+    (e: unknown) => e instanceof UmeServiceError && e.statusCode === 403 && e.code === 'SUBSCRIPTION_UPGRADE_REQUIRED'
+  );
+
+  // 3. EXPIRED PREMIUM immediately restricts both Video Director & Video Generator
+  await seedSubscriptionTier(umeStore, CREATOR.uid, 'PREMIUM', 'EXPIRED');
+  const expCaps = await service.getCapabilities(CREATOR);
+  assert.equal(expCaps.planTier, 'FREE');
+  assert.equal(expCaps.videoGeneratorUnlocked, false);
+  assert.equal(expCaps.videoDirectorUnlocked, false);
+  await assert.rejects(
+    () =>
+      service.createVideoJob(CREATOR, {
+        idempotencyKey: 'idem_gate_expired_1',
+        providerId: 'google_veo_gemini',
+        workflow: 'text_to_video',
+        prompt: 'Sunset beach drone shot',
+        aspectRatio: '9:16',
+        resolution: 'hd',
+        durationSeconds: 5,
+      }),
+    (e: unknown) => e instanceof UmeServiceError && e.statusCode === 403 && e.code === 'SUBSCRIPTION_UPGRADE_REQUIRED'
+  );
+});
+
 

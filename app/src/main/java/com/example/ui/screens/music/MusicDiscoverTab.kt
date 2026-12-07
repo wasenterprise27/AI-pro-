@@ -8,11 +8,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -23,6 +25,9 @@ import com.example.music.ArtistProfile
 import com.example.music.MusicHomeState
 import com.example.music.MusicLivestream
 import com.example.music.MusicTrack
+import com.example.videoplayer.VideoPlaybackController
+import com.example.videoplayer.VideoPlaybackRequest
+import com.example.videoplayer.VideoSourceType
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.RoseError
@@ -47,6 +52,7 @@ fun MusicDiscoverTab(
     onReportTrack: (MusicTrack) -> Unit,
     onJoinLivestream: (MusicLivestream, (MusicLivestream) -> Unit) -> Unit = { _, _ -> }
 ) {
+    val context = LocalContext.current
     var localQuery by remember(searchQuery) { mutableStateOf(searchQuery) }
     var activeStreamDialog by remember { mutableStateOf<MusicLivestream?>(null) }
 
@@ -80,7 +86,7 @@ fun MusicDiscoverTab(
                             onClick = { onSearchChange(localQuery.trim(), selectedGenre) },
                             modifier = Modifier.size(48.dp).testTag("music_search_submit")
                         ) {
-                            Icon(Icons.Default.ArrowForward, contentDescription = "Search")
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Search")
                         }
                     }
                 },
@@ -300,11 +306,40 @@ fun MusicDiscoverTab(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = { activeStreamDialog = null },
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                ) {
-                    Text("Close")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (stream.streamUrl.isNotBlank()) {
+                        Button(
+                            onClick = {
+                                val target = stream
+                                activeStreamDialog = null
+                                VideoPlaybackController.getInstance(context).playVideo(
+                                    VideoPlaybackRequest(
+                                        id = "stream_${target.streamId}",
+                                        title = target.title,
+                                        subtitle = "LIVE • ${target.artistName}",
+                                        uriString = target.streamUrl,
+                                        aspectRatioHint = "16:9",
+                                        sourceType = VideoSourceType.LIVESTREAM
+                                    ),
+                                    openModal = true,
+                                    autoPlay = true
+                                )
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("music_play_stream_video_btn")
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Watch Stream")
+                        }
+                    }
+                    TextButton(
+                        onClick = { activeStreamDialog = null },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Close")
+                    }
                 }
             }
         )

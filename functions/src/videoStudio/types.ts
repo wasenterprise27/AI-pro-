@@ -118,6 +118,7 @@ export interface VideoJob {
   creditCost: number;
   reservationId: string;
   creditStatus: 'RESERVED' | 'SETTLED' | 'REFUNDED';
+  priorityProcessing?: boolean;
   providerAssetUri: string;
   outputVideoUrl: string;
   thumbnailUrl: string;

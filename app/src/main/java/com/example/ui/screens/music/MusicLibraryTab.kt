@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -95,7 +96,7 @@ fun MusicLibraryTab(
                                 expandedPlaylistId = if (expanded) null else pl.playlistId
                             }
                         ) {
-                            Icon(Icons.Default.QueueMusic, contentDescription = null, tint = VibrantPurple)
+                            Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = VibrantPurple)
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(pl.name, fontWeight = FontWeight.Bold)

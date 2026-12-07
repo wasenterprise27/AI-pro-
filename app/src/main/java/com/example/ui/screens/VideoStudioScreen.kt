@@ -23,6 +23,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import com.example.data.admob.AdMobBanner
+import com.example.monetization.UmePlanTier
 import com.example.ui.screens.videostudio.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
@@ -39,7 +40,8 @@ private data class StudioSectionTab(
 @Composable
 fun VideoStudioScreen(
     viewModel: ContentViewModel,
-    initialStudioTab: Int = 0
+    initialStudioTab: Int = 0,
+    onOpenSubscriptionPlans: () -> Unit = {}
 ) {
     val vsViewModel: VideoStudioViewModel = viewModel()
     val context = LocalContext.current
@@ -54,6 +56,7 @@ fun VideoStudioScreen(
     val timeline by vsViewModel.editorTimeline.collectAsState()
     val lastVoiceoverFile by vsViewModel.lastVoiceoverFile.collectAsState()
     val cachedFiles by vsViewModel.cachedVideoFiles.collectAsState()
+    val lastExportedFile by vsViewModel.lastExportedFile.collectAsState()
     val isBusy by vsViewModel.isBusy.collectAsState()
     val statusMessage by vsViewModel.statusMessage.collectAsState()
     val errorMessage by vsViewModel.errorMessage.collectAsState()
@@ -182,7 +185,8 @@ fun VideoStudioScreen(
                     onSaveToGallery = { vsViewModel.downloadJobToGallery(it) },
                     onReportJob = { jobId, reason, details ->
                         vsViewModel.submitContentReport(jobId, "", reason, details)
-                    }
+                    },
+                    onOpenSubscriptionPlans = onOpenSubscriptionPlans
                 )
                 1 -> AiVideoDirectorTab(
                     capabilities = capabilities,
@@ -194,7 +198,8 @@ fun VideoStudioScreen(
                     },
                     onSelectStoryboard = { vsViewModel.selectStoryboardForEditing(it) },
                     onSaveEdits = { vsViewModel.saveStoryboardEdits(it) },
-                    onApproveAndSend = { vsViewModel.approveAndSendToGenerator(it) }
+                    onApproveAndSend = { vsViewModel.approveAndSendToGenerator(it) },
+                    onOpenSubscriptionPlans = onOpenSubscriptionPlans
                 )
                 2 -> AiVoiceoverStudioTab(
                     capabilities = capabilities,
@@ -236,7 +241,21 @@ fun VideoStudioScreen(
                     onTogglePlay = { vsViewModel.editorEngine.togglePlayPause() },
                     onSaveProject = { vsViewModel.saveEditorProject(it) },
                     onExportMp4 = { vsViewModel.exportTimelineToGallery() },
-                    onCancelExport = { vsViewModel.editorEngine.cancelExport() }
+                    onCancelExport = { vsViewModel.editorEngine.cancelExport() },
+                    lastExportedFile = lastExportedFile,
+                    onPlayExportedVideo = { file ->
+                        com.example.videoplayer.VideoPlaybackController.getInstance(context).playVideo(
+                            com.example.videoplayer.VideoPlaybackRequest(
+                                id = file.absolutePath,
+                                title = timeline.title.ifBlank { "Exported Video" },
+                                subtitle = "Exported MP4 • ExoPlayer",
+                                uriString = android.net.Uri.fromFile(file).toString(),
+                                mimeType = "video/mp4",
+                                aspectRatioHint = timeline.aspectRatio,
+                                sourceType = com.example.videoplayer.VideoSourceType.EDITOR_EXPORT
+                            )
+                        )
+                    }
                 )
                 else -> VideoLibraryTab(
                     projects = projects,
@@ -252,12 +271,13 @@ fun VideoStudioScreen(
                     onDeleteProject = { vsViewModel.deleteProject(it) },
                     onReportProject = { jobId, projectId, reason, details ->
                         vsViewModel.submitContentReport(jobId, projectId, reason, details)
-                    }
+                    },
+                    onPlayProject = { project -> vsViewModel.openProjectInPlayer(context, project) }
                 )
             }
         }
 
-        if (!userPlanTier.equals("Business", ignoreCase = true)) {
+        if (UmePlanTier.fromString(userPlanTier).effectiveRank < 3) {
             AdMobBanner(
                 adSize = AdSize.BANNER,
                 modifier = Modifier.fillMaxWidth()

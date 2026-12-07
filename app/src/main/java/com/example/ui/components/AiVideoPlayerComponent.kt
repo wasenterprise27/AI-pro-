@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -500,7 +502,7 @@ fun AiVideoPlayerComponent(
                         modifier = Modifier.testTag("video_audio_toggle")
                     ) {
                         Icon(
-                            imageVector = if (isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = "Toggle Audio",
                             tint = if (isMuted) AmberWarning else Color.White
                         )
@@ -533,7 +535,7 @@ fun AiVideoPlayerComponent(
                 }
             }
 
-            Divider(color = DarkSlateSurfaceVariant.copy(alpha = 0.7f))
+            HorizontalDivider(color = DarkSlateSurfaceVariant.copy(alpha = 0.7f))
 
             // Multi-Scene Jump Bar
             Text(

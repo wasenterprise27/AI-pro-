@@ -8,6 +8,7 @@ RUN npm install --no-audit --no-fund
 
 COPY tsconfig.json ./
 COPY src ./src
+COPY migrations ./migrations
 RUN npm run build && npm prune --omit=dev
 
 FROM node:22-alpine AS runner
@@ -19,6 +20,7 @@ ENV PORT=8080
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/migrations ./migrations
 
 # Run as non-root user provided by official Node Alpine image
 USER node

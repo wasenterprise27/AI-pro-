@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -405,7 +407,7 @@ fun BusinessToolsScreen(
                                         if (member.status == MemberStatus.INVITED) {
                                             DropdownMenuItem(
                                                 text = { Text("Resend Invitation Email") },
-                                                leadingIcon = { Icon(Icons.Default.Send, contentDescription = null, tint = CyanAccentLight) },
+                                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = CyanAccentLight) },
                                                 onClick = {
                                                     memberMenuExpanded = false
                                                     viewModel.resendWorkspaceInvite(member.id)
@@ -512,7 +514,7 @@ fun BusinessToolsScreen(
                                     }
                                 }
 
-                                Divider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
 
                                 // Project Action Buttons
                                 Row(
@@ -763,7 +765,7 @@ fun BusinessToolsScreen(
                                                 shape = RoundedCornerShape(8.dp),
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                                             ) {
-                                                Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
                                                 Spacer(modifier = Modifier.width(4.dp))
                                                 Text("Adobe Express", fontSize = 11.sp)
                                             }

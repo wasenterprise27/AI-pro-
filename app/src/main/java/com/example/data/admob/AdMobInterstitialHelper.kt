@@ -167,14 +167,14 @@ object AdMobInterstitialHelper {
     }
 
     /**
-     * Checks if current user is on the Free tier.
-     * Paid tiers (Pro, Business, Enterprise) bypass monetization ads.
+     * Checks if current user is on a standard ad-supported tier (Free or Basic).
+     * Higher paid tiers (Standard, Pro, Premium, Business) bypass interstitial ads.
      */
     fun isFreeTierUser(userPlanTier: String? = null): Boolean {
-        val effectiveTier = userPlanTier 
-            ?: AuthManager.currentUser.value?.planTier 
+        val effectiveTier = userPlanTier
+            ?: AuthManager.currentUser.value?.planTier
             ?: "Free"
-        return effectiveTier.equals("Free", ignoreCase = true)
+        return com.example.monetization.UmePlanTier.fromString(effectiveTier).effectiveRank <= 1
     }
 
     /**

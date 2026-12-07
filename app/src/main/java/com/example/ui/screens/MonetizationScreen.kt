@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Feed
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -73,11 +74,6 @@ fun MonetizationScreen(
             when (event) {
                 is BillingPurchaseEvent.Success -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
-                    if (event.productId == PlayBillingManager.PRODUCT_LIFETIME_PRO) {
-                        viewModel.setPlanTier("Pro")
-                    } else if (event.productId == PlayBillingManager.PRODUCT_BUSINESS_PASS) {
-                        viewModel.setPlanTier("Business")
-                    }
                 }
                 is BillingPurchaseEvent.Pending -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
@@ -90,11 +86,6 @@ fun MonetizationScreen(
                 }
                 is BillingPurchaseEvent.Restored -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
-                    if (PlayBillingManager.isLifetimeProPurchased.value) {
-                        viewModel.setPlanTier("Pro")
-                    } else if (PlayBillingManager.isBusinessPassPurchased.value) {
-                        viewModel.setPlanTier("Business")
-                    }
                 }
                 else -> Unit
             }
@@ -277,7 +268,7 @@ fun MonetizationScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        Icons.Default.Feed,
+                                        Icons.AutoMirrored.Filled.Feed,
                                         contentDescription = null,
                                         tint = IndigoPrimaryLight,
                                         modifier = Modifier.size(16.dp)
@@ -427,7 +418,7 @@ fun MonetizationScreen(
                                             }
                                         }
 
-                                        Divider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
 
                                         Text("Publisher Account: $activePublisherId", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = EmeraldSuccess)
                                         Text("App ID: ${AdMobManager.activeAppId}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1148,7 +1139,7 @@ fun MonetizationScreen(
                         Text("• TAG Auth ID: f08c47fec0942fa0 (Google Certification ID)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
-                    Divider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("How to Publish & Verify:", fontSize = 11.sp, fontWeight = FontWeight.Bold)

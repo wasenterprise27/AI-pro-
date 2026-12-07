@@ -1,12 +1,20 @@
 package com.example
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.firebase.auth.FirebaseAuth
@@ -33,11 +41,16 @@ import com.example.data.auth.AuthManager
 import com.example.data.firebase.FirebaseManager
 import com.example.monetization.UmeViewModel
 import com.example.music.MusicViewModel
+import com.example.ui.components.PersistentVideoPlayerOverlay
+import com.example.ui.components.PipFullBleedVideoSurface
+import com.example.ui.components.VideoMiniPlayerBar
 import com.example.ui.screens.*
 import com.example.ui.screens.music.MusicHubScreen
 import com.example.ui.screens.ume.UmeHubScreen
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
+import com.example.videoplayer.PipHelper
+import com.example.videoplayer.VideoPlaybackController
 import java.io.File
 
 data class BottomNavTab(
@@ -49,9 +62,13 @@ data class BottomNavTab(
 )
 
 class MainActivity : ComponentActivity() {
+    private val videoController by lazy { VideoPlaybackController.getInstance(this) }
+    private var pipSourceRectHint: Rect? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        videoController.handleNotificationReturnIntent(intent)
 
         // Pre-create WebView HTTP Cache directories to avoid Chromium opendir ENOENT error on first run
         try {
@@ -135,7 +152,7 @@ class MainActivity : ComponentActivity() {
                     AuthManager.attemptSilentGoogleSignIn(this@MainActivity)
                 }
 
-                AnimatedContent(
+                        AnimatedContent(
                     targetState = authenticatedUser,
                     label = "auth_transition"
                 ) { user ->
@@ -147,7 +164,8 @@ class MainActivity : ComponentActivity() {
                             ContentGenApp(
                                 viewModel = contentViewModel,
                                 umeViewModel = umeViewModel,
-                                musicViewModel = musicViewModel
+                                musicViewModel = musicViewModel,
+                                onUpdatePipSourceRect = { rect -> pipSourceRectHint = rect }
                             )
                         }
                     } else {
@@ -157,6 +175,40 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        videoController.handleNotificationReturnIntent(intent)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+        ) {
+            val state = videoController.uiState.value
+            if (state.canAutoEnterPip) {
+                PipHelper.enterPipMode(this, pipSourceRectHint, state)
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        videoController.onPipModeChanged(isInPictureInPictureMode)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        videoController.onAppStopped(
+            isInPipMode = isInPictureInPictureMode,
+            isChangingConfigurations = isChangingConfigurations
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -164,10 +216,56 @@ class MainActivity : ComponentActivity() {
 fun ContentGenApp(
     viewModel: ContentViewModel,
     umeViewModel: UmeViewModel,
-    musicViewModel: MusicViewModel
+    musicViewModel: MusicViewModel,
+    onUpdatePipSourceRect: (Rect) -> Unit = {}
 ) {
     val context = LocalContext.current
     val currentUser by AuthManager.currentUser.collectAsState()
+    val videoController = remember(context) { VideoPlaybackController.getInstance(context) }
+    val videoUiState by videoController.uiState.collectAsState()
+    val videoPlayer by videoController.playerFlow.collectAsState()
+    var latestVideoBounds by remember { mutableStateOf<Rect?>(null) }
+
+    // Keep Android PiP parameters & floating RemoteActions synced dynamically
+    LaunchedEffect(
+        videoUiState.activeVideo,
+        videoUiState.isPlaying,
+        videoUiState.videoWidth,
+        videoUiState.videoHeight,
+        videoUiState.isPlayerModalOpen,
+        videoUiState.isFullscreen
+    ) {
+        val act = context as? ComponentActivity
+        PipHelper.updatePipParamsIfSupported(act, latestVideoBounds, videoUiState)
+    }
+
+    // Receive Play/Pause/Rewind/Stop actions from PiP RemoteAction buttons
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action != PipHelper.ACTION_PIP_MEDIA_CONTROL) return
+                when (intent.getIntExtra(PipHelper.EXTRA_PIP_CONTROL_TYPE, 0)) {
+                    PipHelper.CONTROL_TYPE_PLAY_PAUSE -> videoController.togglePlayPause()
+                    PipHelper.CONTROL_TYPE_STOP -> videoController.stopPlayback()
+                    PipHelper.CONTROL_TYPE_SEEK_BACK -> videoController.seekBy(-10_000L)
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(PipHelper.ACTION_PIP_MEDIA_CONTROL),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    if (videoUiState.isInPipMode) {
+        PipFullBleedVideoSurface(player = videoPlayer)
+        return
+    }
 
     // Route codes preserve all existing screens:
     // 0 = Home, 1 = Social Copy, 2 = Video Studio, 3 = Image Studio, 4 = Social Manager,
@@ -274,14 +372,30 @@ fun ContentGenApp(
             }
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = Color.White,
-                tonalElevation = 0.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(12.dp, spotColor = RoyalBlueDeep.copy(alpha = 0.14f))
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (videoUiState.activeVideo != null && !videoUiState.isPlayerModalOpen) {
+                    VideoMiniPlayerBar(
+                        uiState = videoUiState,
+                        onRestore = { videoController.openPlayerModal() },
+                        onTogglePlayPause = { videoController.togglePlayPause() },
+                        onEnterPip = {
+                            PipHelper.enterPipMode(
+                                activity = context as? ComponentActivity,
+                                sourceRectHint = latestVideoBounds,
+                                state = videoUiState
+                            )
+                        },
+                        onStop = { videoController.stopPlayback() }
+                    )
+                }
+                NavigationBar(
+                    containerColor = Color.White,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(12.dp, spotColor = RoyalBlueDeep.copy(alpha = 0.14f))
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                ) {
                 bottomTabs.forEach { tab ->
                     val isSelected = when (tab.destination) {
                         0 -> selectedRoute == 0 || isSecondaryToolRoute
@@ -317,6 +431,7 @@ fun ContentGenApp(
                         ),
                         modifier = Modifier.testTag(tab.tag)
                     )
+                }
                 }
             }
         }
@@ -358,15 +473,32 @@ fun ContentGenApp(
                     onNavigateToResults = {
                         umeViewModel.refreshAll(context, preserveStatusMessage = true)
                         selectedRoute = 13
+                    },
+                    onOpenSubscriptionPlans = {
+                        umeInitialTab = 2
+                        selectedRoute = 10
                     }
                 )
-                2 -> VideoStudioScreen(viewModel = viewModel, initialStudioTab = videoStudioInitialTab)
+                2 -> VideoStudioScreen(
+                    viewModel = viewModel,
+                    initialStudioTab = videoStudioInitialTab,
+                    onOpenSubscriptionPlans = {
+                        umeInitialTab = 2
+                        selectedRoute = 10
+                    }
+                )
                 3 -> ImageStudioScreen(viewModel = viewModel)
                 4 -> SocialManagerScreen(viewModel = viewModel)
                 6 -> BusinessToolsScreen(viewModel = viewModel, initialTab = businessInitialTab)
                 7 -> MonetizationScreen(viewModel = viewModel, umeViewModel = umeViewModel)
                 8 -> AiAssistantScreen(viewModel = viewModel)
-                9 -> AdminSettingsScreen(viewModel = viewModel)
+                9 -> AdminSettingsScreen(
+                    viewModel = viewModel,
+                    onOpenSubscriptionPlans = {
+                        umeInitialTab = 2
+                        selectedRoute = 10
+                    }
+                )
                 10 -> UmeHubScreen(umeViewModel = umeViewModel, initialTabIndex = umeInitialTab)
                 11 -> HistoryScreen(
                     viewModel = viewModel,
@@ -382,6 +514,18 @@ fun ContentGenApp(
                 )
             }
         }
+    }
+
+    if (videoUiState.isPlayerModalOpen && videoUiState.activeVideo != null) {
+        PersistentVideoPlayerOverlay(
+            uiState = videoUiState,
+            player = videoPlayer,
+            controller = videoController,
+            onSourceBoundsChanged = { rect ->
+                latestVideoBounds = rect
+                onUpdatePipSourceRect(rect)
+            }
+        )
     }
 
     if (showCreditsDialog && currentUser != null) {

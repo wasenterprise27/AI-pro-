@@ -310,12 +310,36 @@ object UmeBackendRepository {
             put("reportedAmountUsd", reportedAmountUsd)
             put("currencyCode", currencyCode)
         }
-        return when (val res = postFunction("umeVerifyPlayPurchase", body)) {
+        val res = postFunction("umeVerifyPlayPurchase", body)
+        if (com.example.data.remote.CloudRunPostgresRepository.isEnabled()) {
+            com.example.data.remote.CloudRunPostgresRepository.verifyPurchaseWithPostgres(
+                orderId = orderId,
+                purchaseToken = purchaseToken,
+                productId = productId,
+                productType = productType,
+                billingCycle = billingCycle,
+                amountUsd = reportedAmountUsd,
+                currencyCode = currencyCode
+            )
+        }
+        return when (res) {
             is UmeApiResult.Success -> {
                 val purchase = parsePurchase(res.data.optJSONObject("purchase"))
                 val wallet = parseWallet(res.data.optJSONObject("wallet"))
                 val sub = parseSubscription(res.data.optJSONObject("subscription"))
                 UmeApiResult.Success(Triple(purchase, wallet, sub))
+            }
+            is UmeApiResult.Error -> res
+        }
+    }
+
+    suspend fun syncSubscriptionStatus(): UmeApiResult<Triple<UmeSubscription, UmeWallet, Int>> {
+        return when (val res = postFunction("umeSyncSubscriptionStatus", JSONObject())) {
+            is UmeApiResult.Success -> {
+                val sub = parseSubscription(res.data.optJSONObject("subscription"))
+                val wallet = parseWallet(res.data.optJSONObject("wallet"))
+                val dailyLimit = res.data.optJSONObject("dailyUsage")?.optInt("limit", 10) ?: 10
+                UmeApiResult.Success(Triple(sub, wallet, dailyLimit))
             }
             is UmeApiResult.Error -> res
         }
@@ -488,11 +512,17 @@ object UmeBackendRepository {
             put("rewardedAdCreditAmount", config.rewardedAdCreditAmount)
             put("dailyRewardedAdCap", config.dailyRewardedAdCap)
             put("freeDailyAiLimit", config.freeDailyAiLimit)
+            put("basicDailyAiLimit", config.basicDailyAiLimit)
+            put("standardDailyAiLimit", config.standardDailyAiLimit)
             put("proDailyAiLimit", config.proDailyAiLimit)
+            put("premiumDailyAiLimit", config.premiumDailyAiLimit)
             put("businessDailyAiLimit", config.businessDailyAiLimit)
             put(
                 "subscriptionProducts",
                 JSONObject().apply {
+                    put("basicMonthlyProductId", config.subscriptionProducts.basicMonthlyProductId)
+                    put("standardMonthlyProductId", config.subscriptionProducts.standardMonthlyProductId)
+                    put("premiumMonthlyProductId", config.subscriptionProducts.premiumMonthlyProductId)
                     put("proMonthlyProductId", config.subscriptionProducts.proMonthlyProductId)
                     put("proAnnualProductId", config.subscriptionProducts.proAnnualProductId)
                     put("businessMonthlyProductId", config.subscriptionProducts.businessMonthlyProductId)
@@ -612,7 +642,12 @@ object UmeBackendRepository {
             autoRenewing = obj.optBoolean("autoRenewing", false),
             currentPeriodEndMs = obj.optLong("currentPeriodEndMs", 0L),
             lastVerifiedAtMs = obj.optLong("lastVerifiedAtMs", 0L),
-            purchaseTokenHash = obj.optString("purchaseTokenHash")
+            purchaseTokenHash = obj.optString("purchaseTokenHash"),
+            priceUsdMonthly = obj.optDouble("priceUsdMonthly", 0.0),
+            trialActive = obj.optBoolean("trialActive", false),
+            paymentIssue = obj.optBoolean("paymentIssue", false),
+            priorityProcessing = obj.optBoolean("priorityProcessing", false),
+            lastStatusReason = obj.optString("lastStatusReason", "")
         )
     }
 
@@ -723,9 +758,18 @@ object UmeBackendRepository {
             rewardedAdCreditAmount = o.optInt("rewardedAdCreditAmount", 5),
             dailyRewardedAdCap = o.optInt("dailyRewardedAdCap", 10),
             freeDailyAiLimit = o.optInt("freeDailyAiLimit", 10),
+            basicDailyAiLimit = o.optInt("basicDailyAiLimit", 50),
+            standardDailyAiLimit = o.optInt("standardDailyAiLimit", 250),
             proDailyAiLimit = o.optInt("proDailyAiLimit", 250),
+            premiumDailyAiLimit = o.optInt("premiumDailyAiLimit", 2000),
             businessDailyAiLimit = o.optInt("businessDailyAiLimit", 2000),
             subscriptionProducts = UmeSubscriptionProductsConfig(
+                basicMonthlyProductId = subs.optString("basicMonthlyProductId", "basic_monthly_usd_3")
+                    .ifBlank { "basic_monthly_usd_3" },
+                standardMonthlyProductId = subs.optString("standardMonthlyProductId", "standard_monthly_usd_5")
+                    .ifBlank { "standard_monthly_usd_5" },
+                premiumMonthlyProductId = subs.optString("premiumMonthlyProductId", "premium_monthly_usd_10")
+                    .ifBlank { "premium_monthly_usd_10" },
                 proMonthlyProductId = subs.optString("proMonthlyProductId", ""),
                 proAnnualProductId = subs.optString("proAnnualProductId", ""),
                 businessMonthlyProductId = subs.optString("businessMonthlyProductId", ""),

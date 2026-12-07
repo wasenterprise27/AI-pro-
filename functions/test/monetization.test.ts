@@ -477,3 +477,148 @@ test('Play SUBS purchase with localized NGN 15000 price and unconfigured SKU unl
   assert.equal(verified.wallet.availableCredits, 260); // 10 starter + 250 Pro allocation
 });
 
+test('USD BASIC ($3), STANDARD ($5), and PREMIUM ($10) plans grant exact tiers, prices, limits, and priority flags', async () => {
+  const store = new InMemoryUmeStore();
+  const svc = new UmeMonetizationService(store, async (req) => ({
+    verifiedWithPlayApi: true,
+    valid: true,
+    reason: 'Play Developer API active',
+    orderId: `GPA.${req.productId}`,
+    autoRenewing: true,
+    expiryTimeMs: Date.now() + 30 * 86400_000,
+    subscriptionStatus: 'ACTIVE',
+    currencyCode: 'USD',
+  }));
+
+  const basicRes = await svc.verifyAndRecordPlayPurchase(USER_AUTH, {
+    productId: 'basic_monthly_usd_3',
+    productType: 'SUBS',
+    billingCycle: 'MONTHLY',
+    purchaseToken: 'tok_basic_usd_3_123456',
+    packageName: 'com.aistudio.contentgenai.vyrkzp',
+    reportedAmountUsd: 3,
+    currencyCode: 'USD',
+  });
+  assert.equal(basicRes.subscription.planTier, 'BASIC');
+  assert.equal(basicRes.subscription.priceUsdMonthly, 3);
+  assert.equal(basicRes.subscription.priorityProcessing, false);
+  const basicState = await svc.getUserState(USER_AUTH);
+  assert.equal(basicState.dailyUsage.limit, 50);
+
+  const stdRes = await svc.verifyAndRecordPlayPurchase(OTHER_AUTH, {
+    productId: 'standard_monthly_usd_5',
+    productType: 'SUBS',
+    billingCycle: 'MONTHLY',
+    purchaseToken: 'tok_standard_usd_5_123456',
+    packageName: 'com.aistudio.contentgenai.vyrkzp',
+    reportedAmountUsd: 5,
+    currencyCode: 'USD',
+  });
+  assert.equal(stdRes.subscription.planTier, 'STANDARD');
+  assert.equal(stdRes.subscription.priceUsdMonthly, 5);
+  assert.equal(stdRes.subscription.priorityProcessing, false);
+  const stdState = await svc.getUserState(OTHER_AUTH);
+  assert.equal(stdState.dailyUsage.limit, 250);
+
+  // Upgrade USER_AUTH from BASIC ($3) to PREMIUM ($10)
+  const premRes = await svc.verifyAndRecordPlayPurchase(USER_AUTH, {
+    productId: 'premium_monthly_usd_10',
+    productType: 'SUBS',
+    billingCycle: 'MONTHLY',
+    purchaseToken: 'tok_premium_usd_10_654321',
+    packageName: 'com.aistudio.contentgenai.vyrkzp',
+    reportedAmountUsd: 10,
+    currencyCode: 'USD',
+  });
+  assert.equal(premRes.subscription.planTier, 'PREMIUM');
+  assert.equal(premRes.subscription.priceUsdMonthly, 10);
+  assert.equal(premRes.subscription.priorityProcessing, true);
+  const premState = await svc.getUserState(USER_AUTH);
+  assert.equal(premState.dailyUsage.limit, 2000);
+});
+
+test('syncSubscriptionStatus and Play RTDN webhook handle payment holds, cancellations, expiry, and refunds', async () => {
+  const store = new InMemoryUmeStore();
+  let mockPlayState: {
+    status: 'ACTIVE' | 'CANCELLED' | 'ON_HOLD' | 'EXPIRED' | 'REVOKED';
+    autoRenewing: boolean;
+    expiryOffsetMs: number;
+    paymentIssue?: boolean;
+  } = {
+    status: 'ACTIVE',
+    autoRenewing: true,
+    expiryOffsetMs: 30 * 86400_000,
+  };
+
+  const svc = new UmeMonetizationService(store, async () => ({
+    verifiedWithPlayApi: true,
+    valid: mockPlayState.status === 'ACTIVE' || mockPlayState.status === 'CANCELLED',
+    reason: `Mock state=${mockPlayState.status}`,
+    orderId: 'GPA.SYNC-TEST-1',
+    autoRenewing: mockPlayState.autoRenewing,
+    expiryTimeMs: Date.now() + mockPlayState.expiryOffsetMs,
+    subscriptionStatus: mockPlayState.status,
+    paymentIssue: mockPlayState.paymentIssue,
+    currencyCode: 'USD',
+  }));
+
+  await svc.verifyAndRecordPlayPurchase(USER_AUTH, {
+    productId: 'premium_monthly_usd_10',
+    productType: 'SUBS',
+    billingCycle: 'MONTHLY',
+    purchaseToken: 'tok_rtdn_premium_001',
+    packageName: 'com.aistudio.contentgenai.vyrkzp',
+    reportedAmountUsd: 10,
+    currencyCode: 'USD',
+  });
+
+  // 1. User cancels but period still active -> keeps PREMIUM until period end
+  mockPlayState = { status: 'CANCELLED', autoRenewing: false, expiryOffsetMs: 5 * 86400_000 };
+  const canceledSync = await svc.syncSubscriptionStatus(USER_AUTH);
+  assert.equal(canceledSync.subscription.status, 'CANCELLED');
+  assert.equal(canceledSync.subscription.autoRenewing, false);
+  assert.equal(canceledSync.subscription.planTier, 'PREMIUM');
+
+  // 2. Payment failure -> ON_HOLD restricts entitlements to FREE immediately
+  mockPlayState = {
+    status: 'ON_HOLD',
+    autoRenewing: true,
+    expiryOffsetMs: 5 * 86400_000,
+    paymentIssue: true,
+  };
+  const holdSync = await svc.syncSubscriptionStatus(USER_AUTH);
+  assert.equal(holdSync.subscription.status, 'ON_HOLD');
+  assert.equal(holdSync.subscription.paymentIssue, true);
+  assert.equal(holdSync.subscription.planTier, 'FREE');
+  assert.equal(holdSync.subscription.priorityProcessing, false);
+
+  // 3. Recovered -> restores PREMIUM
+  mockPlayState = { status: 'ACTIVE', autoRenewing: true, expiryOffsetMs: 30 * 86400_000 };
+  const recoveredSync = await svc.syncSubscriptionStatus(USER_AUTH);
+  assert.equal(recoveredSync.subscription.planTier, 'PREMIUM');
+  assert.equal(recoveredSync.subscription.priorityProcessing, true);
+
+  // 4. Play RTDN voidedPurchaseNotification (refund) revokes subscription & marks transaction REFUNDED_REVOKED
+  const pubsubData = Buffer.from(
+    JSON.stringify({
+      packageName: 'com.aistudio.contentgenai.vyrkzp',
+      voidedPurchaseNotification: {
+        purchaseToken: 'tok_rtdn_premium_001',
+        orderId: 'GPA.SYNC-TEST-1',
+      },
+    }),
+    'utf8'
+  ).toString('base64');
+
+  const rtdnRes = await svc.handlePlayRtdnNotification({ message: { data: pubsubData } });
+  assert.equal(rtdnRes.processed, true);
+  assert.equal(rtdnRes.userId, USER_AUTH.uid);
+  assert.equal(rtdnRes.status, 'REVOKED');
+
+  const postRefundState = await svc.getUserState(USER_AUTH);
+  assert.equal(postRefundState.subscription.status, 'REVOKED');
+  assert.equal(postRefundState.subscription.planTier, 'FREE');
+  assert.equal(postRefundState.purchases[0].verificationStatus, 'REFUNDED_REVOKED');
+});
+
+

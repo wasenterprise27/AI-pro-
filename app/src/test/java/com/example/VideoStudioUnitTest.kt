@@ -94,10 +94,13 @@ class VideoStudioUnitTest {
                 put("rewardCredits", 15)
                 put("purchasedCredits", 40)
             })
-            put("planTier", "PRO")
+            put("planTier", "PREMIUM")
             put("dailyVideosUsed", 3)
             put("dailyVideosLimit", 30)
             put("isAdmin", true)
+            put("videoGeneratorUnlocked", true)
+            put("videoDirectorUnlocked", true)
+            put("priorityProcessing", true)
         }
 
         val parsed = VideoStudioJsonParser.parseCapabilities(payload)
@@ -110,10 +113,13 @@ class VideoStudioUnitTest {
         assertEquals("google_cloud_tts", parsed.ttsProvider?.providerId)
         assertEquals("en-NG", parsed.ttsProvider?.voices?.first()?.languageCode)
         assertEquals(55, parsed.wallet.availableCredits)
-        assertEquals(UmePlanTier.PRO, parsed.planTier)
+        assertEquals(UmePlanTier.PREMIUM, parsed.planTier)
         assertEquals(3, parsed.dailyVideosUsed)
         assertEquals(30, parsed.dailyVideosLimit)
         assertTrue(parsed.isAdmin)
+        assertTrue(parsed.videoGeneratorUnlocked)
+        assertTrue(parsed.videoDirectorUnlocked)
+        assertTrue(parsed.priorityProcessing)
     }
 
     @Test

@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -41,12 +42,16 @@ import com.example.data.remote.CloudflareEdgeClient
 import com.example.data.remote.GeminiWebhookClient
 import com.example.ui.components.AccountUpgradeDialog
 import com.example.ui.components.BrandKitSection
+import com.example.monetization.UmePlanTier
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AdminSettingsScreen(viewModel: ContentViewModel) {
+fun AdminSettingsScreen(
+    viewModel: ContentViewModel,
+    onOpenSubscriptionPlans: () -> Unit = {}
+) {
     val context = LocalContext.current
     val activity = remember(context) {
         var ctx = context
@@ -68,11 +73,6 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
             when (event) {
                 is BillingPurchaseEvent.Success -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
-                    if (event.productId == PlayBillingManager.PRODUCT_LIFETIME_PRO) {
-                        viewModel.setPlanTier("Pro")
-                    } else if (event.productId == PlayBillingManager.PRODUCT_BUSINESS_PASS) {
-                        viewModel.setPlanTier("Business")
-                    }
                 }
                 is BillingPurchaseEvent.Pending -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
@@ -85,11 +85,6 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                 }
                 is BillingPurchaseEvent.Restored -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
-                    if (PlayBillingManager.isLifetimeProPurchased.value) {
-                        viewModel.setPlanTier("Pro")
-                    } else if (PlayBillingManager.isBusinessPassPurchased.value) {
-                        viewModel.setPlanTier("Business")
-                    }
                 }
                 else -> Unit
             }
@@ -129,10 +124,12 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
     var isVerificationBusy by remember { mutableStateOf(false) }
 
     val tiers = listOf(
-        "Free" to "10 Generations/day • Basic Templates",
-        "Pro" to "Unlimited Writing • HD Video Scripts • Social Scheduler",
-        "Business" to "Team Accounts • White-label • API Access • Priority Support"
+        "Free" to "\$0/month • 10 requests/day • Standard captions",
+        "Basic" to "\$3/month USD • 50 requests/day • Basic AI content tools",
+        "Standard" to "\$5/month USD • 250 requests/day • AI Video Generator & advanced copy",
+        "Premium" to "\$10/month USD • 2,000 requests/day • AI Video Director, Priority Processing & Ad-Free"
     )
+    val effectiveActiveTier = UmePlanTier.fromString(activeTier)
 
     LazyColumn(
         modifier = Modifier
@@ -452,10 +449,10 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Subscription Tier", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("Subscription Plans (USD • Google Play Verified)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
                     tiers.forEach { (planName, desc) ->
-                        val isCurrent = activeTier == planName
+                        val isCurrent = effectiveActiveTier == UmePlanTier.fromString(planName)
                         Surface(
                             color = if (isCurrent) IndigoPrimary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(12.dp),
@@ -485,21 +482,22 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                                     }
                                     Text(desc, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-
-                                if (!isCurrent) {
-                                    Button(
-                                        onClick = {
-                                            viewModel.setPlanTier(planName)
-                                            Toast.makeText(context, "Switched to $planName Plan!", Toast.LENGTH_SHORT).show()
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary)
-                                    ) {
-                                        Text("Select", fontSize = 11.sp)
-                                    }
-                                }
                             }
                         }
+                    }
+
+                    Button(
+                        onClick = onOpenSubscriptionPlans,
+                        colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_open_usd_plans_btn")
+                    ) {
+                        Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Upgrade, Switch, or Manage USD Plans", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
 
                     // Google Play Store In-App Purchases Section
@@ -649,7 +647,7 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                         )
                     }
 
-                    Divider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1232,7 +1230,7 @@ fun AdminSettingsScreen(viewModel: ContentViewModel) {
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                                     ) {
-                                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("Adobe Express", fontSize = 11.sp)
                                     }

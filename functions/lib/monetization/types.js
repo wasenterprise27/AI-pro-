@@ -1,7 +1,37 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AdminAdjustUserSchema = exports.UpdateMonetizationConfigSchema = exports.AdminRecordAffiliateCommissionSchema = exports.TrackAffiliateClickSchema = exports.CreateAffiliateCampaignSchema = exports.CheckAndConsumeUsageSchema = exports.RecordAdEventSchema = exports.VerifyPlayPurchaseSchema = exports.VerifyRewardedAdSchema = exports.IssueRewardNonceSchema = exports.DefaultMonetizationConfig = exports.DefaultVideoStudioCosts = exports.UmeServiceError = void 0;
+exports.normalizePlanTierRank = normalizePlanTierRank;
+exports.getUsdMonthlyPriceForTier = getUsdMonthlyPriceForTier;
 const zod_1 = require("zod");
+function normalizePlanTierRank(tier) {
+    switch ((tier ?? 'FREE').toUpperCase()) {
+        case 'PREMIUM':
+        case 'BUSINESS':
+            return 3;
+        case 'STANDARD':
+        case 'PRO':
+            return 2;
+        case 'BASIC':
+            return 1;
+        default:
+            return 0;
+    }
+}
+function getUsdMonthlyPriceForTier(tier) {
+    switch (tier) {
+        case 'BASIC':
+            return 3;
+        case 'STANDARD':
+        case 'PRO':
+            return 5;
+        case 'PREMIUM':
+        case 'BUSINESS':
+            return 10;
+        default:
+            return 0;
+    }
+}
 class UmeServiceError extends Error {
     constructor(statusCode, code, message) {
         super(message);
@@ -43,10 +73,16 @@ exports.DefaultMonetizationConfig = {
     rewardedAdCreditAmount: 5,
     dailyRewardedAdCap: 10,
     freeDailyAiLimit: 10,
+    basicDailyAiLimit: 50,
+    standardDailyAiLimit: 250,
+    premiumDailyAiLimit: 2000,
     proDailyAiLimit: 250,
     businessDailyAiLimit: 2000,
-    // Do NOT invent Play Store subscription SKUs; admin sets exact Play Console IDs
+    // USD Monthly Google Play Subscription SKUs + legacy admin overrides
     subscriptionProducts: {
+        basicMonthlyProductId: 'basic_monthly_usd_3',
+        standardMonthlyProductId: 'standard_monthly_usd_5',
+        premiumMonthlyProductId: 'premium_monthly_usd_10',
         proMonthlyProductId: '',
         proAnnualProductId: '',
         businessMonthlyProductId: '',
@@ -124,9 +160,15 @@ exports.UpdateMonetizationConfigSchema = zod_1.z.object({
     rewardedAdCreditAmount: zod_1.z.number().int().min(1).max(100),
     dailyRewardedAdCap: zod_1.z.number().int().min(1).max(100),
     freeDailyAiLimit: zod_1.z.number().int().min(1).max(1000),
+    basicDailyAiLimit: zod_1.z.number().int().min(1).max(10000).optional(),
+    standardDailyAiLimit: zod_1.z.number().int().min(10).max(50000).optional(),
+    premiumDailyAiLimit: zod_1.z.number().int().min(50).max(200000).optional(),
     proDailyAiLimit: zod_1.z.number().int().min(10).max(50000),
     businessDailyAiLimit: zod_1.z.number().int().min(50).max(200000),
     subscriptionProducts: zod_1.z.object({
+        basicMonthlyProductId: zod_1.z.string().max(120).optional(),
+        standardMonthlyProductId: zod_1.z.string().max(120).optional(),
+        premiumMonthlyProductId: zod_1.z.string().max(120).optional(),
         proMonthlyProductId: zod_1.z.string().max(120),
         proAnnualProductId: zod_1.z.string().max(120),
         businessMonthlyProductId: zod_1.z.string().max(120),
@@ -158,7 +200,7 @@ exports.UpdateMonetizationConfigSchema = zod_1.z.object({
 exports.AdminAdjustUserSchema = zod_1.z.object({
     targetUserId: zod_1.z.string().min(3).max(128),
     creditDelta: zod_1.z.number().int().min(-10000).max(100000).optional().default(0),
-    planTier: zod_1.z.enum(['FREE', 'PRO', 'BUSINESS']).optional(),
+    planTier: zod_1.z.enum(['FREE', 'BASIC', 'STANDARD', 'PREMIUM', 'PRO', 'BUSINESS']).optional(),
     reason: zod_1.z.string().min(3).max(200),
 });
 //# sourceMappingURL=types.js.map

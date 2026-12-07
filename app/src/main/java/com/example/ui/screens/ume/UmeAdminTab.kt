@@ -3,6 +3,8 @@ package com.example.ui.screens.ume
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -59,6 +61,9 @@ fun UmeAdminTab(
     var rewardedUnitId by remember(currentConfig) { mutableStateOf(currentConfig.rewardedAdUnitId) }
     var nativeUnitId by remember(currentConfig) { mutableStateOf(currentConfig.nativeAdUnitId) }
 
+    var basicMonthlySku by remember(currentConfig) { mutableStateOf(currentConfig.subscriptionProducts.basicMonthlyProductId) }
+    var standardMonthlySku by remember(currentConfig) { mutableStateOf(currentConfig.subscriptionProducts.standardMonthlyProductId) }
+    var premiumMonthlySku by remember(currentConfig) { mutableStateOf(currentConfig.subscriptionProducts.premiumMonthlyProductId) }
     var proMonthlySku by remember(currentConfig) { mutableStateOf(currentConfig.subscriptionProducts.proMonthlyProductId) }
     var proAnnualSku by remember(currentConfig) { mutableStateOf(currentConfig.subscriptionProducts.proAnnualProductId) }
     var bizMonthlySku by remember(currentConfig) { mutableStateOf(currentConfig.subscriptionProducts.businessMonthlyProductId) }
@@ -70,7 +75,10 @@ fun UmeAdminTab(
 
     var rewardAmountText by remember(currentConfig) { mutableStateOf(currentConfig.rewardedAdCreditAmount.toString()) }
     var freeLimitText by remember(currentConfig) { mutableStateOf(currentConfig.freeDailyAiLimit.toString()) }
+    var basicLimitText by remember(currentConfig) { mutableStateOf(currentConfig.basicDailyAiLimit.toString()) }
+    var standardLimitText by remember(currentConfig) { mutableStateOf(currentConfig.standardDailyAiLimit.toString()) }
     var proLimitText by remember(currentConfig) { mutableStateOf(currentConfig.proDailyAiLimit.toString()) }
+    var premiumLimitText by remember(currentConfig) { mutableStateOf(currentConfig.premiumDailyAiLimit.toString()) }
     var bizLimitText by remember(currentConfig) { mutableStateOf(currentConfig.businessDailyAiLimit.toString()) }
     var adCooldownText by remember(currentConfig) { mutableStateOf(currentConfig.interstitialCooldownSeconds.toString()) }
     var affiliateTagText by remember(currentConfig) { mutableStateOf(currentConfig.amazonAffiliateTag) }
@@ -144,10 +152,13 @@ fun UmeAdminTab(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                     Text("Google Play Product IDs", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = CyanAccentLight)
 
-                    OutlinedTextField(value = proMonthlySku, onValueChange = { proMonthlySku = it }, label = { Text("Pro Monthly Subscription ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = proAnnualSku, onValueChange = { proAnnualSku = it }, label = { Text("Pro Annual Subscription ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = bizMonthlySku, onValueChange = { bizMonthlySku = it }, label = { Text("Business Monthly Subscription ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = bizAnnualSku, onValueChange = { bizAnnualSku = it }, label = { Text("Business Annual Subscription ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = basicMonthlySku, onValueChange = { basicMonthlySku = it }, label = { Text("Basic \$3/mo Subscription ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = standardMonthlySku, onValueChange = { standardMonthlySku = it }, label = { Text("Standard \$5/mo Subscription ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = premiumMonthlySku, onValueChange = { premiumMonthlySku = it }, label = { Text("Premium \$10/mo Subscription ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = proMonthlySku, onValueChange = { proMonthlySku = it }, label = { Text("Pro Monthly Subscription ID (Legacy)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = proAnnualSku, onValueChange = { proAnnualSku = it }, label = { Text("Pro Annual Subscription ID (Legacy)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = bizMonthlySku, onValueChange = { bizMonthlySku = it }, label = { Text("Business Monthly Subscription ID (Legacy)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = bizAnnualSku, onValueChange = { bizAnnualSku = it }, label = { Text("Business Annual Subscription ID (Legacy)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = credits100Sku, onValueChange = { credits100Sku = it }, label = { Text("100 Credits IAP ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = proLifetimeSku, onValueChange = { proLifetimeSku = it }, label = { Text("Pro Lifetime IAP ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = bizPassSku, onValueChange = { bizPassSku = it }, label = { Text("Business Pass IAP ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -160,7 +171,12 @@ fun UmeAdminTab(
                         OutlinedTextField(value = adCooldownText, onValueChange = { adCooldownText = it }, label = { Text("Ad Cooldown (s)") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = freeLimitText, onValueChange = { freeLimitText = it }, label = { Text("Free Limit") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = freeLimitText, onValueChange = { freeLimitText = it }, label = { Text("Free") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = basicLimitText, onValueChange = { basicLimitText = it }, label = { Text("Basic \$3") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = standardLimitText, onValueChange = { standardLimitText = it }, label = { Text("Std \$5") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = premiumLimitText, onValueChange = { premiumLimitText = it }, label = { Text("Prem \$10") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = proLimitText, onValueChange = { proLimitText = it }, label = { Text("Pro Limit") }, singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedTextField(value = bizLimitText, onValueChange = { bizLimitText = it }, label = { Text("Biz Limit") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
@@ -182,9 +198,15 @@ fun UmeAdminTab(
                                     adsRemovedForBusiness = adsRemovedBusiness,
                                     rewardedAdCreditAmount = rewardAmountText.toIntOrNull()?.coerceIn(1, 100) ?: 5,
                                     freeDailyAiLimit = freeLimitText.toIntOrNull()?.coerceIn(1, 1000) ?: 10,
+                                    basicDailyAiLimit = basicLimitText.toIntOrNull()?.coerceIn(5, 10000) ?: 50,
+                                    standardDailyAiLimit = standardLimitText.toIntOrNull()?.coerceIn(10, 50000) ?: 250,
                                     proDailyAiLimit = proLimitText.toIntOrNull()?.coerceIn(10, 50000) ?: 250,
+                                    premiumDailyAiLimit = premiumLimitText.toIntOrNull()?.coerceIn(50, 200000) ?: 2000,
                                     businessDailyAiLimit = bizLimitText.toIntOrNull()?.coerceIn(50, 200000) ?: 2000,
                                     subscriptionProducts = UmeSubscriptionProductsConfig(
+                                        basicMonthlyProductId = basicMonthlySku.trim(),
+                                        standardMonthlyProductId = standardMonthlySku.trim(),
+                                        premiumMonthlyProductId = premiumMonthlySku.trim(),
                                         proMonthlyProductId = proMonthlySku.trim(),
                                         proAnnualProductId = proAnnualSku.trim(),
                                         businessMonthlyProductId = bizMonthlySku.trim(),
@@ -225,13 +247,13 @@ fun UmeAdminTab(
                     OutlinedTextField(value = targetUidInput, onValueChange = { targetUidInput = it }, label = { Text("Target User UID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = adjustCreditsInput, onValueChange = { adjustCreditsInput = it }, label = { Text("Credit Delta (e.g. 50 or -10)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = adjustReasonInput, onValueChange = { adjustReasonInput = it }, label = { Text("Audit Reason") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        UmePlanTier.entries.forEach { tier ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(UmePlanTier.entries) { tier ->
                             FilterChip(
                                 selected = adjustTier == tier,
                                 onClick = { adjustTier = if (adjustTier == tier) null else tier },
                                 label = { Text(tier.displayName, fontSize = 11.sp) },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.heightIn(min = 48.dp)
                             )
                         }
                     }

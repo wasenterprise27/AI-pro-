@@ -311,6 +311,7 @@ object AuthManager {
     }
 
     private fun handleAuthStateChanged(snapshot: FirebaseUserSnapshot?) {
+        if (interactiveSignInInProgress) return
         if (snapshot == null) {
             if (_currentUser.value != null || _authState.value is AuthState.Authenticated) {
                 clearSessionStateOnly()
@@ -324,8 +325,10 @@ object AuthManager {
             if (active == null || active.uid != snapshot.uid || providerChanged) {
                 scope.launch {
                     val hydrated = hydrateAndSyncUser(snapshot)
-                    _currentUser.value = hydrated
-                    _authState.value = AuthState.Authenticated(hydrated)
+                    if (!interactiveSignInInProgress) {
+                        _currentUser.value = hydrated
+                        _authState.value = AuthState.Authenticated(hydrated)
+                    }
                 }
             }
         }
@@ -819,21 +822,26 @@ object AuthManager {
             ?: AuthValidation.validateConfirmPassword(password, confirmPassword)
         if (err != null) return Result.failure(IllegalArgumentException(err))
 
-        val (snapshot, _) = backend.linkEmailToGuest(fullName.trim(), email.trim(), password)
-        val upgraded = current.copy(
-            uid = snapshot.uid,
-            name = fullName.trim(),
-            email = email.trim(),
-            authProvider = "Email",
-            planTier = "Pro",
-            aiCredits = maxOf(current.aiCredits, PERMANENT_INITIAL_CREDITS),
-            isEmailVerified = snapshot.isEmailVerified,
-            isGuest = false
-        )
-        _currentUser.value = upgraded
-        _authState.value = AuthState.Authenticated(upgraded)
-        persistProfileLocallyAndCloud(upgraded)
-        return Result.success(upgraded)
+        interactiveSignInInProgress = true
+        return try {
+            val (snapshot, _) = backend.linkEmailToGuest(fullName.trim(), email.trim(), password)
+            val upgraded = current.copy(
+                uid = snapshot.uid,
+                name = fullName.trim(),
+                email = email.trim(),
+                authProvider = "Email",
+                planTier = "Pro",
+                aiCredits = maxOf(current.aiCredits, PERMANENT_INITIAL_CREDITS),
+                isEmailVerified = snapshot.isEmailVerified,
+                isGuest = false
+            )
+            _currentUser.value = upgraded
+            _authState.value = AuthState.Authenticated(upgraded)
+            persistProfileLocallyAndCloud(upgraded)
+            Result.success(upgraded)
+        } finally {
+            interactiveSignInInProgress = false
+        }
     }
 
     private fun syncExistingLocalDataToCloud(uid: String) {
@@ -1068,11 +1076,12 @@ object AuthManager {
         val localEntity = runCatching { dao?.getUserProfile(fbUser.uid) }.getOrNull()
         val localProfile = localEntity?.toUserProfile()
         val cachedProfile = readCachedSessionIfMatching(fbUser.uid)
+        val inMemoryProfile = _currentUser.value?.takeIf { it.uid == fbUser.uid }
         val cloudProfile = if (fbUser.isAnonymous) null else runCatching {
             backend.fetchCloudProfile(fbUser.uid)
         }.getOrNull()
 
-        val existing = cloudProfile ?: localProfile ?: cachedProfile
+        val existing = cloudProfile ?: localProfile ?: cachedProfile ?: inMemoryProfile
         val merged = buildProfileFromSnapshot(
             fbUser = fbUser,
             existingProfile = existing,

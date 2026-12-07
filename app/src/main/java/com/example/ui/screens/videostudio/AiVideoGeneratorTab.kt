@@ -49,10 +49,14 @@ fun AiVideoGeneratorTab(
     onDownloadJobAsset: (VideoJob) -> Unit,
     onOpenJobInEditor: (VideoJob) -> Unit,
     onSaveToGallery: (VideoJob) -> Unit,
-    onReportJob: (jobId: String, reason: String, details: String) -> Unit
+    onReportJob: (jobId: String, reason: String, details: String) -> Unit,
+    onOpenSubscriptionPlans: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val providers = capabilities.providers
+    val isGeneratorUnlocked = capabilities.videoGeneratorUnlocked ||
+        capabilities.planTier.supportsVideoGenerator ||
+        capabilities.isAdmin
 
     var selectedProviderId by remember(providers) {
         mutableStateOf(
@@ -105,6 +109,25 @@ fun AiVideoGeneratorTab(
         if (uri != null) referenceImageUri = uri
     }
 
+    val deviceVideoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            com.example.videoplayer.VideoPlaybackController.getInstance(context).playVideo(
+                com.example.videoplayer.VideoPlaybackRequest(
+                    id = uri.toString(),
+                    title = uri.lastPathSegment?.take(48) ?: "Device Video",
+                    subtitle = "Local Video • ExoPlayer / PiP",
+                    uriString = uri.toString(),
+                    aspectRatioHint = "16:9",
+                    sourceType = com.example.videoplayer.VideoSourceType.DEVICE_PICKED
+                ),
+                openModal = true,
+                autoPlay = true
+            )
+        }
+    }
+
     val estimatedCost = VideoStudioLogic.costForWorkflow(capabilities.costs, selectedWorkflow)
     val (canSubmit, validationHint) = VideoStudioLogic.canStartGeneration(
         capability = selectedProvider,
@@ -120,6 +143,112 @@ fun AiVideoGeneratorTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
+        if (!isGeneratorUnlocked) {
+            item {
+                VideoStudioCard(borderColor = IndigoPrimary.copy(alpha = 0.55f)) {
+                    Column(
+                        modifier = Modifier.testTag("video_gen_upgrade_gate_card"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = IndigoPrimary, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "AI Video Generator Locked — Standard (\$5/mo USD) Required",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = RoyalBlueDeep
+                            )
+                        }
+                        Text(
+                            text = "AI video generation is unlocked with the Standard Plan (\$5/month USD) or Premium Plan (\$10/month USD with priority processing).",
+                            fontSize = 12.sp,
+                            color = TextSecondaryLight
+                        )
+                        Button(
+                            onClick = onOpenSubscriptionPlans,
+                            colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("video_gen_upgrade_btn")
+                        ) {
+                            Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Upgrade to Standard (\$5/mo USD)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        } else if (capabilities.priorityProcessing) {
+            item {
+                Surface(
+                    color = EmeraldSuccess.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("video_priority_queue_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.Bolt, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Priority Processing Active (${capabilities.planTier.displayName} \$10/mo Plan)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccess
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            VideoStudioCard(borderColor = ElectricBlue.copy(alpha = 0.45f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Media3 Video Player (PiP & Background)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RoyalBlueDeep
+                        )
+                        Text(
+                            text = "Play any MP4 from your device in Fullscreen, Floating PiP, or Background mode.",
+                            fontSize = 11.sp,
+                            color = TextSecondaryLight
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            deviceVideoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("pick_device_video_player_btn")
+                    ) {
+                        Icon(Icons.Default.PlayCircleFilled, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Play Video", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         if (approvedStoryboard != null) {
             item {
                 VideoStudioCard(borderColor = EmeraldSuccess.copy(alpha = 0.6f)) {
@@ -348,7 +477,7 @@ fun AiVideoGeneratorTab(
                             referenceImageUri
                         )
                     },
-                    enabled = !isBusy && canSubmit && promptText.trim().length >= 4,
+                    enabled = isGeneratorUnlocked && !isBusy && canSubmit && promptText.trim().length >= 4,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = VibrantPurple,
                         contentColor = Color.White
@@ -471,7 +600,11 @@ private fun VideoJobResultCard(
 
         if (job.isCompleted) {
             if (cachedFile != null && cachedFile.exists()) {
-                LocalMp4VideoPlayer(videoFile = cachedFile)
+                LocalMp4VideoPlayer(
+                    videoFile = cachedFile,
+                    title = job.prompt.take(48).ifBlank { "AI Video Clip" },
+                    aspectRatioHint = job.aspectRatio
+                )
             } else {
                 OutlinedButton(
                     onClick = onLoadVideo,

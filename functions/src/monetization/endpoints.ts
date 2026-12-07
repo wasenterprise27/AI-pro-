@@ -166,6 +166,28 @@ export async function processSsvCallback(
   }
 }
 
+export async function processPlayRtdnPost(
+  req: Pick<Request, 'method' | 'body'>,
+  res: Response,
+  serviceFactory: () => UmeMonetizationService = getService
+): Promise<void> {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, {
+      ok: false,
+      error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST.' },
+    });
+    return;
+  }
+  try {
+    const body = parseRequestBody(req.body);
+    const svc = serviceFactory();
+    const result = await svc.handlePlayRtdnNotification(body);
+    sendJson(res, 200, { ok: true, data: result });
+  } catch (err) {
+    sendError(res, err, 'umePlayRtdnWebhook');
+  }
+}
+
 function makeAuthenticatedPostEndpoint(
   endpointName: string,
   handler: (svc: UmeMonetizationService, auth: UmeAuthContext, body: unknown) => Promise<unknown>,
@@ -194,6 +216,10 @@ export const umeVerifyRewardedAd = makeAuthenticatedPostEndpoint('umeVerifyRewar
 
 export const umeVerifyPlayPurchase = makeAuthenticatedPostEndpoint('umeVerifyPlayPurchase', (svc, auth, body) =>
   svc.verifyAndRecordPlayPurchase(auth, body), 15
+);
+
+export const umeSyncSubscriptionStatus = makeAuthenticatedPostEndpoint('umeSyncSubscriptionStatus', (svc, auth) =>
+  svc.syncSubscriptionStatus(auth), 30
 );
 
 export const umeRecordAdEvent = makeAuthenticatedPostEndpoint('umeRecordAdEvent', (svc, auth, body) =>
@@ -245,4 +271,11 @@ export const umeAdminAdjustUser = makeAuthenticatedPostEndpoint('umeAdminAdjustU
  */
 export const umeAdMobSsvCallback = onRequest(FUNCTION_OPTIONS, async (req, res) => {
   await processSsvCallback(req, res);
+});
+
+/**
+ * Google Play Real-Time Developer Notifications (RTDN) webhook receiver for Pub/Sub push.
+ */
+export const umePlayRtdnWebhook = onRequest(FUNCTION_OPTIONS, async (req, res) => {
+  await processPlayRtdnPost(req, res);
 });

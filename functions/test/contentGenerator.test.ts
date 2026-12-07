@@ -158,6 +158,32 @@ test('SocialContentGeneratorService builds structured PRODUCT_DESC and BLOG outp
   assert.equal(descRes.package.benefits.length, 3);
   assert.equal(descRes.wallet.availableCredits, 9);
 
+  // FREE / BASIC cannot access advanced BLOG content type
+  await assert.rejects(
+    () =>
+      descSvc.generateContentPackage(CREATOR_AUTH, {
+        topicOrUrl: 'headphones buying guide',
+        contentType: 'BLOG',
+        platform: 'LinkedIn',
+        tone: 'Educational',
+        useBrandKit: false,
+      }),
+    (e: unknown) => e instanceof UmeServiceError && e.statusCode === 403 && e.code === 'SUBSCRIPTION_UPGRADE_REQUIRED'
+  );
+
+  // Unlock STANDARD ($5/mo) plan -> BLOG succeeds
+  await store.saveSubscription({
+    userId: CREATOR_AUTH.uid,
+    planTier: 'STANDARD',
+    billingCycle: 'MONTHLY',
+    status: 'ACTIVE',
+    productId: 'standard_monthly_usd_5',
+    autoRenewing: true,
+    currentPeriodEndMs: Date.now() + 30 * 86400_000,
+    lastVerifiedAtMs: Date.now(),
+    purchaseTokenHash: 'test_tok_std',
+  });
+
   const blogSvc = new SocialContentGeneratorService(
     store,
     undefined,
@@ -301,7 +327,7 @@ test('processContentPackagePost validates input and returns clean JSON errors wi
   assert.ok(prompt.includes('SEO-friendly blog title'));
 });
 
-test('SocialContentGeneratorService video script, video prompt plan, and assistant chat endpoints protect credits and enforce rate limits', async () => {
+test('SocialContentGeneratorService video script, video prompt plan, and assistant chat endpoints protect credits, enforce USD tier gating, and enforce rate limits', async () => {
   const store = new InMemoryUmeStore();
 
   const scriptSvc = new SocialContentGeneratorService(
@@ -334,6 +360,31 @@ test('SocialContentGeneratorService video script, video prompt plan, and assista
     }),
     'server_test_gemini_key'
   );
+
+  // Expired/FREE users are blocked from Video Script generation until STANDARD+ is active
+  await assert.rejects(
+    () =>
+      scriptSvc.generateVideoScriptPackage(CREATOR_AUTH, {
+        topic: 'wireless headphones',
+        durationSeconds: 15,
+        platform: 'TikTok',
+        tone: 'Viral',
+      }),
+    (e: unknown) => e instanceof UmeServiceError && e.statusCode === 403 && e.code === 'SUBSCRIPTION_UPGRADE_REQUIRED'
+  );
+
+  // Grant STANDARD ($5/mo) subscription -> video scripts & prompt plans succeed
+  await store.saveSubscription({
+    userId: CREATOR_AUTH.uid,
+    planTier: 'STANDARD',
+    billingCycle: 'MONTHLY',
+    status: 'ACTIVE',
+    productId: 'standard_monthly_usd_5',
+    autoRenewing: true,
+    currentPeriodEndMs: Date.now() + 30 * 86400_000,
+    lastVerifiedAtMs: Date.now(),
+    purchaseTokenHash: 'tok_std_script',
+  });
 
   const scriptRes = await scriptSvc.generateVideoScriptPackage(CREATOR_AUTH, {
     topic: 'wireless headphones',

@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">AI pro 001</string>
     <string name="admob_app_id" translatable="false">ca-app-pub-2572430667748626~1973658266</string>
-    <string name="app_version_name">15.0</string>
-    <string name="app_version_code">15</string>
+    <string name="app_version_name">18.0</string>
+    <string name="app_version_code">18</string>
     <string name="video_studio_title">AI Video Studio</string>
     <string name="video_studio_subtitle">Create AI videos, direct storyboards, voiceovers, and export MP4s</string>
     <string name="video_studio_tab_generator">Generator</string>
@@ -31,4 +31,20 @@
     <string name="music_livestream_tune_in">Tune In</string>
     <string name="music_livestream_title_label">Livestream Title</string>
     <string name="music_livestream_url_label">Stream Audio/Video URL (Optional HTTPS)</string>
+    <string name="sub_basic_title">Basic Plan</string>
+    <string name="sub_basic_price">$3.00 / month USD</string>
+    <string name="sub_standard_title">Standard Plan</string>
+    <string name="sub_standard_price">$5.00 / month USD</string>
+    <string name="sub_premium_title">Premium Plan</string>
+    <string name="sub_premium_price">$10.00 / month USD</string>
+    <string name="sub_restore_purchases">Restore Purchases</string>
+    <string name="sub_manage_play">Manage or Cancel on Google Play</string>
+    <string name="video_playback_channel_name">Video Playback Controls</string>
+    <string name="video_player_play_pause_cd">Play or pause video</string>
+    <string name="video_player_pip_cd">Enter Picture-in-Picture floating window</string>
+    <string name="video_player_fullscreen_cd">Toggle fullscreen video</string>
+    <string name="video_player_stop_cd">Stop video playback</string>
+    <string name="video_player_mute_cd">Mute or unmute video audio</string>
+    <string name="video_player_background_label">Background Play</string>
+    <string name="video_player_pick_device_video">Play Video from Device</string>
 </resources>

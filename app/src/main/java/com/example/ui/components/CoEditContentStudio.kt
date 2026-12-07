@@ -12,6 +12,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -87,7 +89,7 @@ fun CoEditContentStudio(
                             onClick = onBack,
                             modifier = Modifier.size(36.dp).testTag("coedit_back_btn")
                         ) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = IndigoPrimaryLight)
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = IndigoPrimaryLight)
                         }
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -284,7 +286,7 @@ fun CoEditContentStudio(
                                             shape = RoundedCornerShape(8.dp),
                                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
                                         ) {
-                                            Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(13.dp))
+                                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(13.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text("Submit Review", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         }
@@ -543,7 +545,7 @@ fun CoEditContentStudio(
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier.testTag("send_comment_btn")
                                 ) {
-                                    Icon(Icons.Default.Send, contentDescription = "Post", modifier = Modifier.size(16.dp))
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Post", modifier = Modifier.size(16.dp))
                                 }
                             }
                         }

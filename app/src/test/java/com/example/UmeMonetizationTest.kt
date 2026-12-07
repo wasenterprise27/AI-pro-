@@ -211,4 +211,105 @@ class UmeMonetizationTest {
         assertEquals(2, parsed.dailyUsed)
         assertEquals(10, parsed.dailyLimit)
     }
+
+    @Test
+    fun usdSubscriptionTiers_computeEntitlementsLimitsAndRestrictionsCorrectly() {
+        val now = 1_750_000_000_000L
+        val config = UmeMonetizationConfig(
+            freeDailyAiLimit = 10,
+            basicDailyAiLimit = 50,
+            standardDailyAiLimit = 250,
+            premiumDailyAiLimit = 2000
+        )
+
+        assertEquals(10, UsageControlService.evaluateLocalQuota(UmePlanTier.FREE, 0, 10, 1, config).dailyLimit)
+        assertEquals(50, UsageControlService.evaluateLocalQuota(UmePlanTier.BASIC, 0, 10, 1, config).dailyLimit)
+        assertEquals(250, UsageControlService.evaluateLocalQuota(UmePlanTier.STANDARD, 0, 10, 1, config).dailyLimit)
+        assertEquals(2000, UsageControlService.evaluateLocalQuota(UmePlanTier.PREMIUM, 0, 10, 1, config).dailyLimit)
+
+        assertFalse(UmePlanTier.BASIC.supportsAdvancedContent)
+        assertFalse(UmePlanTier.BASIC.supportsVideoGenerator)
+        assertTrue(UmePlanTier.STANDARD.supportsAdvancedContent)
+        assertTrue(UmePlanTier.STANDARD.supportsVideoGenerator)
+        assertFalse(UmePlanTier.STANDARD.supportsVideoDirector)
+        assertTrue(UmePlanTier.PREMIUM.supportsVideoDirector)
+        assertTrue(UmePlanTier.PREMIUM.hasPriorityProcessing)
+
+        val activeStandard = UmeSubscription(
+            userId = "u1",
+            planTier = UmePlanTier.STANDARD,
+            billingCycle = UmeBillingCycle.MONTHLY,
+            status = "ACTIVE",
+            currentPeriodEndMs = now + 86_400_000L,
+            priceUsdMonthly = 5.0
+        )
+        assertTrue(activeStandard.isEntitled(now))
+        assertEquals(UmePlanTier.STANDARD, activeStandard.effectivePlanTier(now))
+
+        val canceledStillInPeriod = activeStandard.copy(status = "CANCELED", autoRenewing = false)
+        assertTrue(canceledStillInPeriod.isEntitled(now))
+        assertEquals(UmePlanTier.STANDARD, canceledStillInPeriod.effectivePlanTier(now))
+
+        val expired = activeStandard.copy(currentPeriodEndMs = now - 1000L)
+        assertFalse(expired.isEntitled(now))
+        assertEquals(UmePlanTier.FREE, expired.effectivePlanTier(now))
+
+        val onHold = activeStandard.copy(status = "ON_HOLD", paymentIssue = true)
+        assertFalse(onHold.isEntitled(now))
+        assertEquals(UmePlanTier.FREE, onHold.effectivePlanTier(now))
+
+        val revoked = activeStandard.copy(status = "REVOKED")
+        assertFalse(revoked.isEntitled(now))
+        assertEquals(UmePlanTier.FREE, revoked.effectivePlanTier(now))
+    }
+
+    @Test
+    fun billingService_extractsOfferTrialOnlyWhenZeroMicrosAndSelectsReplacementMode() {
+        val noTrialSummary = UmeBillingService.extractOfferSummaryFromPhases(
+            phases = listOf(PlayPhaseInput("\$5.00", 5_000_000L, "USD", "P1M")),
+            fallbackUsdPrice = "\$5.00 / month",
+            fallbackUsdAmount = 5.0
+        )
+        assertFalse(noTrialSummary.hasFreeTrial)
+        assertEquals("", noTrialSummary.freeTrialLabel)
+        assertEquals(5.0, noTrialSummary.amountUsdEstimate, 0.001)
+
+        val trialSummary = UmeBillingService.extractOfferSummaryFromPhases(
+            phases = listOf(
+                PlayPhaseInput("\$0.00", 0L, "USD", "P7D"),
+                PlayPhaseInput("\$10.00", 10_000_000L, "USD", "P1M")
+            ),
+            fallbackUsdPrice = "\$10.00 / month",
+            fallbackUsdAmount = 10.0
+        )
+        assertTrue(trialSummary.hasFreeTrial)
+        assertTrue(trialSummary.freeTrialLabel.contains("7-day"))
+        assertEquals(10.0, trialSummary.amountUsdEstimate, 0.001)
+
+        // Upgrade Basic -> Premium uses CHARGE_PRORATED_PRICE
+        assertEquals(
+            com.android.billingclient.api.BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_PRORATED_PRICE,
+            UmeBillingService.computeReplacementMode(UmePlanTier.BASIC, UmePlanTier.PREMIUM)
+        )
+        // Downgrade Premium -> Basic uses DEFERRED
+        assertEquals(
+            com.android.billingclient.api.BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.DEFERRED,
+            UmeBillingService.computeReplacementMode(UmePlanTier.PREMIUM, UmePlanTier.BASIC)
+        )
+        assertNull(UmeBillingService.computeReplacementMode(UmePlanTier.FREE, UmePlanTier.STANDARD))
+    }
+
+    @Test
+    fun adMobController_andInterstitialHelper_respectUsdTiers() {
+        val cfg = UmeMonetizationConfig(adsReducedForPro = true, adsRemovedForBusiness = true)
+        assertTrue(UmeAdMobController.shouldShowAdsForTier(UmePlanTier.FREE, cfg))
+        assertTrue(UmeAdMobController.shouldShowAdsForTier(UmePlanTier.BASIC, cfg))
+        assertFalse(UmeAdMobController.shouldShowAdsForTier(UmePlanTier.STANDARD, cfg))
+        assertFalse(UmeAdMobController.shouldShowAdsForTier(UmePlanTier.PREMIUM, cfg))
+
+        assertTrue(com.example.data.admob.AdMobInterstitialHelper.isFreeTierUser("Free"))
+        assertTrue(com.example.data.admob.AdMobInterstitialHelper.isFreeTierUser("Basic"))
+        assertFalse(com.example.data.admob.AdMobInterstitialHelper.isFreeTierUser("Standard"))
+        assertFalse(com.example.data.admob.AdMobInterstitialHelper.isFreeTierUser("Premium"))
+    }
 }

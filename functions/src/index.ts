@@ -141,6 +141,7 @@ export {
   umeIssueRewardNonce,
   umeVerifyRewardedAd,
   umeVerifyPlayPurchase,
+  umeSyncSubscriptionStatus,
   umeRecordAdEvent,
   umeCheckAndConsumeAiUsage,
   umeCreateAffiliateCampaign,
@@ -152,6 +153,7 @@ export {
   umeUpdateMonetizationConfig,
   umeAdminAdjustUser,
   umeAdMobSsvCallback,
+  umePlayRtdnWebhook,
 } from './monetization/endpoints';
 
 // AI Video Studio Cloud Functions

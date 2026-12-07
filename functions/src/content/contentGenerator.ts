@@ -4,14 +4,17 @@ import type { Request, Response } from 'express';
 import { onRequest } from 'firebase-functions/v2/https';
 import { z } from 'zod';
 import { parseRequestBody } from '../monetization/endpoints';
-import { getPeriodKeys, requireAuth } from '../monetization/handlers';
+import {
+  getDailyLimitForTier,
+  getEffectiveTierAndExpiry,
+  getPeriodKeys,
+  requireAuth,
+} from '../monetization/handlers';
 import { FirestoreUmeStore, UmeStore } from '../monetization/store';
 import {
-  MonetizationConfig,
-  PlanTier,
+  normalizePlanTierRank,
   UmeAuthContext,
   UmeServiceError,
-  UserSubscription,
   UserWallet,
 } from '../monetization/types';
 import { FetchFn } from '../videoStudio/providers';
@@ -180,33 +183,7 @@ const defaultFetchFn: FetchFn = async (url, init) => {
   }
 };
 
-function getEffectiveSubscription(sub: UserSubscription, nowMs = Date.now()): UserSubscription {
-  if (
-    sub.planTier !== 'FREE' &&
-    sub.billingCycle !== 'LIFETIME' &&
-    sub.currentPeriodEndMs > 0 &&
-    sub.currentPeriodEndMs <= nowMs
-  ) {
-    return {
-      ...sub,
-      planTier: 'FREE',
-      status: 'EXPIRED',
-      autoRenewing: false,
-    };
-  }
-  return sub;
-}
-
-function getDailyLimitForTier(config: MonetizationConfig, tier: PlanTier): number {
-  switch (tier) {
-    case 'BUSINESS':
-      return config.businessDailyAiLimit;
-    case 'PRO':
-      return config.proDailyAiLimit;
-    default:
-      return config.freeDailyAiLimit;
-  }
-}
+// Effective tier expiry & daily limit logic is shared from ../monetization/handlers
 
 export async function resolveServerGeminiApiKey(vsStore?: VideoStudioStore): Promise<string> {
   const fromEnv =
@@ -429,9 +406,25 @@ export class SocialContentGeneratorService {
       this.store.getOrCreateWallet(auth.uid),
     ]);
 
-    const effectiveSub = getEffectiveSubscription(rawSub, nowMs);
-    if (effectiveSub.status !== rawSub.status || effectiveSub.planTier !== rawSub.planTier) {
+    const effectiveSub = getEffectiveTierAndExpiry(rawSub, nowMs);
+    if (
+      effectiveSub.status !== rawSub.status ||
+      effectiveSub.planTier !== rawSub.planTier ||
+      effectiveSub.priorityProcessing !== rawSub.priorityProcessing
+    ) {
       await this.store.saveSubscription(effectiveSub);
+    }
+
+    const advancedContentTypes = new Set(['BLOG', 'EMAIL', 'AD_COPY']);
+    if (
+      advancedContentTypes.has(input.contentType) &&
+      normalizePlanTierRank(effectiveSub.planTier) < 2
+    ) {
+      throw new UmeServiceError(
+        403,
+        'SUBSCRIPTION_UPGRADE_REQUIRED',
+        'Standard ($5/month) or Premium ($10/month) subscription is required for Blog, Email, and Ad Copy tools.'
+      );
     }
 
     const keys = getPeriodKeys(nowMs);
@@ -670,9 +663,20 @@ export class SocialContentGeneratorService {
       this.store.getOrCreateSubscription(auth.uid),
       this.store.getOrCreateWallet(auth.uid),
     ]);
-    const effectiveSub = getEffectiveSubscription(rawSub, nowMs);
-    if (effectiveSub.status !== rawSub.status || effectiveSub.planTier !== rawSub.planTier) {
+    const effectiveSub = getEffectiveTierAndExpiry(rawSub, nowMs);
+    if (
+      effectiveSub.status !== rawSub.status ||
+      effectiveSub.planTier !== rawSub.planTier ||
+      effectiveSub.priorityProcessing !== rawSub.priorityProcessing
+    ) {
       await this.store.saveSubscription(effectiveSub);
+    }
+    if (normalizePlanTierRank(effectiveSub.planTier) < 2) {
+      throw new UmeServiceError(
+        403,
+        'SUBSCRIPTION_UPGRADE_REQUIRED',
+        'Standard ($5/month) or Premium ($10/month) subscription is required for AI Video Script generation.'
+      );
     }
     const keys = getPeriodKeys(nowMs);
     const dailyLimit = getDailyLimitForTier(config, effectiveSub.planTier);
@@ -830,9 +834,20 @@ Include at least 3 well-paced scenes summing up to roughly ${input.durationSecon
       this.store.getOrCreateSubscription(auth.uid),
       this.store.getOrCreateWallet(auth.uid),
     ]);
-    const effectiveSub = getEffectiveSubscription(rawSub, nowMs);
-    if (effectiveSub.status !== rawSub.status || effectiveSub.planTier !== rawSub.planTier) {
+    const effectiveSub = getEffectiveTierAndExpiry(rawSub, nowMs);
+    if (
+      effectiveSub.status !== rawSub.status ||
+      effectiveSub.planTier !== rawSub.planTier ||
+      effectiveSub.priorityProcessing !== rawSub.priorityProcessing
+    ) {
       await this.store.saveSubscription(effectiveSub);
+    }
+    if (normalizePlanTierRank(effectiveSub.planTier) < 2) {
+      throw new UmeServiceError(
+        403,
+        'SUBSCRIPTION_UPGRADE_REQUIRED',
+        'Standard ($5/month) or Premium ($10/month) subscription is required for AI Video Prompt Plans.'
+      );
     }
     const keys = getPeriodKeys(nowMs);
     const dailyLimit = getDailyLimitForTier(config, effectiveSub.planTier);
@@ -989,7 +1004,10 @@ Include 3 to 5 sequential scenes covering 0 to ${input.durationSeconds} seconds.
       this.store.getConfig(),
       this.store.getOrCreateSubscription(auth.uid),
     ]);
-    const effectiveSub = getEffectiveSubscription(rawSub, nowMs);
+    const effectiveSub = getEffectiveTierAndExpiry(rawSub, nowMs);
+    if (effectiveSub.status !== rawSub.status || effectiveSub.planTier !== rawSub.planTier) {
+      await this.store.saveSubscription(effectiveSub);
+    }
     const keys = getPeriodKeys(nowMs);
     const dailyLimit = getDailyLimitForTier(config, effectiveSub.planTier);
     const usage = await this.store.getDailyUsage(auth.uid, keys.dateKey);

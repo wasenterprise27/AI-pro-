@@ -149,8 +149,16 @@ class ContentViewModel(application: Application) : AndroidViewModel(application)
         // Keep active plan tier synchronized with authenticated user profile
         viewModelScope.launch {
             AuthManager.currentUser.collect { user ->
-                if (user != null && user.planTier.isNotBlank()) {
-                    _userPlanTier.value = user.planTier
+                if (user != null) {
+                    if (user.planTier.isNotBlank()) {
+                        _userPlanTier.value = user.planTier
+                    }
+                    if (!user.isGuest && CloudRunPostgresRepository.isEnabled()) {
+                        val bundle = CloudRunPostgresRepository.fetchAllSavedProjects()
+                        if (bundle != null && bundle.videoProjects.isNotEmpty() && _savedVideosList.value.isEmpty()) {
+                            _savedVideosList.value = bundle.videoProjects
+                        }
+                    }
                 }
             }
         }

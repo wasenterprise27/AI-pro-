@@ -54,6 +54,9 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val _cachedVideoFiles = MutableStateFlow<Map<String, File>>(emptyMap())
     val cachedVideoFiles: StateFlow<Map<String, File>> = _cachedVideoFiles.asStateFlow()
 
+    private val _lastExportedFile = MutableStateFlow<File?>(null)
+    val lastExportedFile: StateFlow<File?> = _lastExportedFile.asStateFlow()
+
     private val _adminDashboard = MutableStateFlow<VideoAdminDashboardData?>(null)
     val adminDashboard: StateFlow<VideoAdminDashboardData?> = _adminDashboard.asStateFlow()
 
@@ -582,6 +585,7 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
         clearBannerMessages()
         editorEngine.exportTimelineToMp4(timeline) { fileRes ->
             fileRes.onSuccess { renderedFile ->
+                _lastExportedFile.value = renderedFile
                 viewModelScope.launch {
                     val saveRes = VideoStudioRepository.saveMp4ToDeviceGallery(
                         context = getApplication(),
@@ -613,6 +617,48 @@ class VideoStudioViewModel(application: Application) : AndroidViewModel(applicat
                 _errorMessage.value = "Export failed: ${err.message ?: "codec error"}"
             }
         }
+    }
+
+    fun openProjectInPlayer(context: Context, project: VideoProject) {
+        val controller = com.example.videoplayer.VideoPlaybackController.getInstance(context)
+        val cached = project.jobId.takeIf { it.isNotBlank() }?.let { _cachedVideoFiles.value[it] }
+        if (cached != null && cached.exists()) {
+            controller.playVideo(
+                com.example.videoplayer.VideoPlaybackRequest(
+                    id = project.projectId,
+                    title = project.title.ifBlank { "Video Project" },
+                    subtitle = "${project.workflow.displayName} • ${project.aspectRatio}",
+                    uriString = Uri.fromFile(cached).toString(),
+                    mimeType = "video/mp4",
+                    aspectRatioHint = project.aspectRatio,
+                    sourceType = com.example.videoplayer.VideoSourceType.PROJECT_VIDEO
+                )
+            )
+            return
+        }
+        val streamUrl = when {
+            project.videoUrl.startsWith("http", ignoreCase = true) ||
+                project.videoUrl.startsWith("file:", ignoreCase = true) ||
+                project.videoUrl.startsWith("content:", ignoreCase = true) -> project.videoUrl
+            project.jobId.isNotBlank() ->
+                "${com.example.monetization.UmeBackendRepository.resolveFunctionsBaseUrl()}/vsDownloadVideoAsset?jobId=${Uri.encode(project.jobId)}"
+            else -> ""
+        }
+        if (streamUrl.isBlank()) {
+            _errorMessage.value = "This project does not have a playable video asset yet."
+            return
+        }
+        controller.playVideo(
+            com.example.videoplayer.VideoPlaybackRequest(
+                id = project.projectId,
+                title = project.title.ifBlank { "Video Project" },
+                subtitle = "${project.workflow.displayName} • ${project.aspectRatio}",
+                uriString = streamUrl,
+                mimeType = "video/mp4",
+                aspectRatioHint = project.aspectRatio,
+                sourceType = com.example.videoplayer.VideoSourceType.PROJECT_VIDEO
+            )
+        )
     }
 
     // --- Tab 5: Library, Folders & Reporting ---

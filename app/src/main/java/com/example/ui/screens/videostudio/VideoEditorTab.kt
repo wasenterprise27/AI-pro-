@@ -56,7 +56,9 @@ fun VideoEditorTab(
     onTogglePlay: () -> Unit,
     onSaveProject: (folderId: String) -> Unit,
     onExportMp4: () -> Unit,
-    onCancelExport: () -> Unit
+    onCancelExport: () -> Unit,
+    lastExportedFile: java.io.File? = null,
+    onPlayExportedVideo: (java.io.File) -> Unit = {}
 ) {
     val mediaPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -462,6 +464,20 @@ fun VideoEditorTab(
                         Icon(Icons.Default.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Export MP4", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (lastExportedFile != null && lastExportedFile.exists()) {
+                    OutlinedButton(
+                        onClick = { onPlayExportedVideo(lastExportedFile) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("editor_play_exported_btn")
+                    ) {
+                        Icon(Icons.Default.PictureInPictureAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Watch Exported MP4 (Fullscreen / PiP)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

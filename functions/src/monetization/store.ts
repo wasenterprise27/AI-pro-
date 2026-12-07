@@ -12,6 +12,7 @@ import {
   ReportPeriodType,
   RevenueReport,
   RewardTransaction,
+  SubscriptionTokenRecord,
   UmeServiceError,
   UserSubscription,
   UserWallet,
@@ -34,6 +35,9 @@ export interface UmeStore {
   getOrCreateSubscription(userId: string): Promise<UserSubscription>;
   saveSubscription(sub: UserSubscription): Promise<void>;
   listSubscriptions(limit?: number): Promise<UserSubscription[]>;
+  saveSubscriptionToken(record: SubscriptionTokenRecord): Promise<void>;
+  getSubscriptionToken(tokenHash: string): Promise<SubscriptionTokenRecord | null>;
+  getLatestSubscriptionTokenForUser(userId: string): Promise<SubscriptionTokenRecord | null>;
 
   createRewardNonce(reward: RewardTransaction): Promise<void>;
   getRewardByNonce(nonce: string): Promise<RewardTransaction | null>;
@@ -44,6 +48,7 @@ export interface UmeStore {
 
   getPurchaseByTokenHash(tokenHash: string): Promise<PurchaseTransaction | null>;
   savePurchaseTransaction(tx: PurchaseTransaction): Promise<void>;
+  markPurchaseRevoked(tokenHash: string, nowMs: number): Promise<void>;
   listPurchases(userId?: string, limit?: number): Promise<PurchaseTransaction[]>;
 
   saveAdvertisingEvent(event: AdvertisingEvent): Promise<void>;
@@ -188,6 +193,11 @@ function makeDefaultSubscription(userId: string, nowMs = Date.now()): UserSubscr
     currentPeriodEndMs: 0,
     lastVerifiedAtMs: nowMs,
     purchaseTokenHash: '',
+    priceUsdMonthly: 0,
+    trialActive: false,
+    paymentIssue: false,
+    priorityProcessing: false,
+    lastStatusReason: '',
   };
 }
 
@@ -311,6 +321,26 @@ export class FirestoreUmeStore implements UmeStore {
     return snap.docs.map((d) => d.data() as UserSubscription);
   }
 
+  async saveSubscriptionToken(record: SubscriptionTokenRecord): Promise<void> {
+    await this.db.collection('subscription_tokens').doc(record.tokenHash).set(record, { merge: true });
+  }
+
+  async getSubscriptionToken(tokenHash: string): Promise<SubscriptionTokenRecord | null> {
+    if (!tokenHash) return null;
+    const snap = await this.db.collection('subscription_tokens').doc(tokenHash).get();
+    return snap.exists ? (snap.data() as SubscriptionTokenRecord) : null;
+  }
+
+  async getLatestSubscriptionTokenForUser(userId: string): Promise<SubscriptionTokenRecord | null> {
+    const snap = await this.db
+      .collection('subscription_tokens')
+      .where('userId', '==', userId)
+      .orderBy('updatedAtMs', 'desc')
+      .limit(1)
+      .get();
+    return snap.empty ? null : (snap.docs[0].data() as SubscriptionTokenRecord);
+  }
+
   async createRewardNonce(reward: RewardTransaction): Promise<void> {
     await this.db.collection('reward_transactions').doc(reward.rewardId).set(reward);
   }
@@ -367,6 +397,30 @@ export class FirestoreUmeStore implements UmeStore {
 
   async savePurchaseTransaction(tx: PurchaseTransaction): Promise<void> {
     await this.db.collection('purchase_transactions').doc(tx.txId).set(tx, { merge: true });
+  }
+
+  async markPurchaseRevoked(tokenHash: string, nowMs: number): Promise<void> {
+    if (!tokenHash) return;
+    const deterministicRef = this.db.collection('purchase_transactions').doc(tokenHash);
+    const snap = await deterministicRef.get();
+    if (snap.exists) {
+      await deterministicRef.set(
+        { verificationStatus: 'REFUNDED_REVOKED', verifiedAtMs: nowMs },
+        { merge: true }
+      );
+      return;
+    }
+    const querySnap = await this.db
+      .collection('purchase_transactions')
+      .where('purchaseTokenHash', '==', tokenHash)
+      .limit(1)
+      .get();
+    if (!querySnap.empty) {
+      await querySnap.docs[0].ref.set(
+        { verificationStatus: 'REFUNDED_REVOKED', verifiedAtMs: nowMs },
+        { merge: true }
+      );
+    }
   }
 
   async listPurchases(userId?: string, limit = 100): Promise<PurchaseTransaction[]> {
@@ -1105,6 +1159,7 @@ export class InMemoryUmeStore implements UmeStore {
   private wallets = new Map<string, UserWallet>();
   private walletTxs = new Map<string, WalletTransaction>();
   private subscriptions = new Map<string, UserSubscription>();
+  private subscriptionTokens = new Map<string, SubscriptionTokenRecord>();
   private rewards = new Map<string, RewardTransaction>();
   private purchases = new Map<string, PurchaseTransaction>();
   private adEvents = new Map<string, AdvertisingEvent>();
@@ -1174,6 +1229,22 @@ export class InMemoryUmeStore implements UmeStore {
     return Array.from(this.subscriptions.values()).slice(0, limit);
   }
 
+  async saveSubscriptionToken(record: SubscriptionTokenRecord): Promise<void> {
+    this.subscriptionTokens.set(record.tokenHash, { ...record });
+  }
+
+  async getSubscriptionToken(tokenHash: string): Promise<SubscriptionTokenRecord | null> {
+    const rec = this.subscriptionTokens.get(tokenHash);
+    return rec ? { ...rec } : null;
+  }
+
+  async getLatestSubscriptionTokenForUser(userId: string): Promise<SubscriptionTokenRecord | null> {
+    const matches = Array.from(this.subscriptionTokens.values())
+      .filter((t) => t.userId === userId)
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    return matches[0] ? { ...matches[0] } : null;
+  }
+
   async createRewardNonce(reward: RewardTransaction): Promise<void> {
     this.rewards.set(reward.rewardId, { ...reward });
   }
@@ -1223,6 +1294,28 @@ export class InMemoryUmeStore implements UmeStore {
 
   async savePurchaseTransaction(tx: PurchaseTransaction): Promise<void> {
     this.purchases.set(tx.txId, { ...tx });
+  }
+
+  async markPurchaseRevoked(tokenHash: string, nowMs: number): Promise<void> {
+    if (!tokenHash) return;
+    const direct = this.purchases.get(tokenHash);
+    if (direct) {
+      this.purchases.set(tokenHash, {
+        ...direct,
+        verificationStatus: 'REFUNDED_REVOKED',
+        verifiedAtMs: nowMs,
+      });
+      return;
+    }
+    for (const [k, p] of this.purchases.entries()) {
+      if (p.purchaseTokenHash === tokenHash) {
+        this.purchases.set(k, {
+          ...p,
+          verificationStatus: 'REFUNDED_REVOKED',
+          verifiedAtMs: nowMs,
+        });
+      }
+    }
   }
 
   async listPurchases(userId?: string, limit = 100): Promise<PurchaseTransaction[]> {

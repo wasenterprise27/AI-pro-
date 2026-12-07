@@ -33,10 +33,11 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.umeAdMobSsvCallback = exports.umeAdminAdjustUser = exports.umeUpdateMonetizationConfig = exports.umeGetAdminOverview = exports.umeGetRevenueDashboard = exports.umeAdminRecordAffiliateCommission = exports.umeListAffiliateCampaigns = exports.umeTrackAffiliateClick = exports.umeCreateAffiliateCampaign = exports.umeCheckAndConsumeAiUsage = exports.umeRecordAdEvent = exports.umeVerifyPlayPurchase = exports.umeVerifyRewardedAd = exports.umeIssueRewardNonce = exports.umeGetUserState = void 0;
+exports.umePlayRtdnWebhook = exports.umeAdMobSsvCallback = exports.umeAdminAdjustUser = exports.umeUpdateMonetizationConfig = exports.umeGetAdminOverview = exports.umeGetRevenueDashboard = exports.umeAdminRecordAffiliateCommission = exports.umeListAffiliateCampaigns = exports.umeTrackAffiliateClick = exports.umeCreateAffiliateCampaign = exports.umeCheckAndConsumeAiUsage = exports.umeRecordAdEvent = exports.umeSyncSubscriptionStatus = exports.umeVerifyPlayPurchase = exports.umeVerifyRewardedAd = exports.umeIssueRewardNonce = exports.umeGetUserState = void 0;
 exports.parseRequestBody = parseRequestBody;
 exports.processAuthenticatedPost = processAuthenticatedPost;
 exports.processSsvCallback = processSsvCallback;
+exports.processPlayRtdnPost = processPlayRtdnPost;
 const admin = __importStar(require("firebase-admin"));
 const https_1 = require("firebase-functions/v2/https");
 const handlers_1 = require("./handlers");
@@ -180,6 +181,24 @@ async function processSsvCallback(req, res, serviceFactory = getService) {
         sendError(res, err, 'umeAdMobSsvCallback');
     }
 }
+async function processPlayRtdnPost(req, res, serviceFactory = getService) {
+    if (req.method !== 'POST') {
+        sendJson(res, 405, {
+            ok: false,
+            error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST.' },
+        });
+        return;
+    }
+    try {
+        const body = parseRequestBody(req.body);
+        const svc = serviceFactory();
+        const result = await svc.handlePlayRtdnNotification(body);
+        sendJson(res, 200, { ok: true, data: result });
+    }
+    catch (err) {
+        sendError(res, err, 'umePlayRtdnWebhook');
+    }
+}
 function makeAuthenticatedPostEndpoint(endpointName, handler, rateLimitPerMinute) {
     return (0, https_1.onRequest)(FUNCTION_OPTIONS, async (req, res) => {
         await processAuthenticatedPost(req, res, handler, {
@@ -193,6 +212,7 @@ exports.umeGetUserState = makeAuthenticatedPostEndpoint('umeGetUserState', (svc,
 exports.umeIssueRewardNonce = makeAuthenticatedPostEndpoint('umeIssueRewardNonce', (svc, auth, body) => svc.issueRewardNonce(auth, body), 15);
 exports.umeVerifyRewardedAd = makeAuthenticatedPostEndpoint('umeVerifyRewardedAd', (svc, auth, body) => svc.verifyAndCreditRewardedAd(auth, body), 15);
 exports.umeVerifyPlayPurchase = makeAuthenticatedPostEndpoint('umeVerifyPlayPurchase', (svc, auth, body) => svc.verifyAndRecordPlayPurchase(auth, body), 15);
+exports.umeSyncSubscriptionStatus = makeAuthenticatedPostEndpoint('umeSyncSubscriptionStatus', (svc, auth) => svc.syncSubscriptionStatus(auth), 30);
 exports.umeRecordAdEvent = makeAuthenticatedPostEndpoint('umeRecordAdEvent', (svc, auth, body) => svc.recordAdEvent(auth, body), 60);
 exports.umeCheckAndConsumeAiUsage = makeAuthenticatedPostEndpoint('umeCheckAndConsumeAiUsage', (svc, auth, body) => svc.checkAndConsumeAiUsage(auth, body), 60);
 exports.umeCreateAffiliateCampaign = makeAuthenticatedPostEndpoint('umeCreateAffiliateCampaign', (svc, auth, body) => svc.createAffiliateCampaign(auth, body), 30);
@@ -213,5 +233,11 @@ exports.umeAdminAdjustUser = makeAuthenticatedPostEndpoint('umeAdminAdjustUser',
  */
 exports.umeAdMobSsvCallback = (0, https_1.onRequest)(FUNCTION_OPTIONS, async (req, res) => {
     await processSsvCallback(req, res);
+});
+/**
+ * Google Play Real-Time Developer Notifications (RTDN) webhook receiver for Pub/Sub push.
+ */
+exports.umePlayRtdnWebhook = (0, https_1.onRequest)(FUNCTION_OPTIONS, async (req, res) => {
+    await processPlayRtdnPost(req, res);
 });
 //# sourceMappingURL=endpoints.js.map

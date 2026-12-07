@@ -131,30 +131,7 @@ const defaultFetchFn = async (url, init) => {
         clearTimeout(timeout);
     }
 };
-function getEffectiveSubscription(sub, nowMs = Date.now()) {
-    if (sub.planTier !== 'FREE' &&
-        sub.billingCycle !== 'LIFETIME' &&
-        sub.currentPeriodEndMs > 0 &&
-        sub.currentPeriodEndMs <= nowMs) {
-        return {
-            ...sub,
-            planTier: 'FREE',
-            status: 'EXPIRED',
-            autoRenewing: false,
-        };
-    }
-    return sub;
-}
-function getDailyLimitForTier(config, tier) {
-    switch (tier) {
-        case 'BUSINESS':
-            return config.businessDailyAiLimit;
-        case 'PRO':
-            return config.proDailyAiLimit;
-        default:
-            return config.freeDailyAiLimit;
-    }
-}
+// Effective tier expiry & daily limit logic is shared from ../monetization/handlers
 async function resolveServerGeminiApiKey(vsStore) {
     const fromEnv = process.env.GEMINI_API_KEY?.trim() ||
         process.env.GOOGLE_GENAI_API_KEY?.trim() ||
@@ -338,12 +315,19 @@ class SocialContentGeneratorService {
             this.store.getOrCreateSubscription(auth.uid),
             this.store.getOrCreateWallet(auth.uid),
         ]);
-        const effectiveSub = getEffectiveSubscription(rawSub, nowMs);
-        if (effectiveSub.status !== rawSub.status || effectiveSub.planTier !== rawSub.planTier) {
+        const effectiveSub = (0, handlers_1.getEffectiveTierAndExpiry)(rawSub, nowMs);
+        if (effectiveSub.status !== rawSub.status ||
+            effectiveSub.planTier !== rawSub.planTier ||
+            effectiveSub.priorityProcessing !== rawSub.priorityProcessing) {
             await this.store.saveSubscription(effectiveSub);
         }
+        const advancedContentTypes = new Set(['BLOG', 'EMAIL', 'AD_COPY']);
+        if (advancedContentTypes.has(input.contentType) &&
+            (0, types_1.normalizePlanTierRank)(effectiveSub.planTier) < 2) {
+            throw new types_1.UmeServiceError(403, 'SUBSCRIPTION_UPGRADE_REQUIRED', 'Standard ($5/month) or Premium ($10/month) subscription is required for Blog, Email, and Ad Copy tools.');
+        }
         const keys = (0, handlers_1.getPeriodKeys)(nowMs);
-        const dailyLimit = getDailyLimitForTier(config, effectiveSub.planTier);
+        const dailyLimit = (0, handlers_1.getDailyLimitForTier)(config, effectiveSub.planTier);
         const usage = await this.store.getDailyUsage(auth.uid, keys.dateKey);
         const usedToday = usage?.generationsUsed ?? 0;
         // Pre-check quota and credits BEFORE calling Gemini (zero credit deduction on failure)
@@ -504,12 +488,17 @@ class SocialContentGeneratorService {
             this.store.getOrCreateSubscription(auth.uid),
             this.store.getOrCreateWallet(auth.uid),
         ]);
-        const effectiveSub = getEffectiveSubscription(rawSub, nowMs);
-        if (effectiveSub.status !== rawSub.status || effectiveSub.planTier !== rawSub.planTier) {
+        const effectiveSub = (0, handlers_1.getEffectiveTierAndExpiry)(rawSub, nowMs);
+        if (effectiveSub.status !== rawSub.status ||
+            effectiveSub.planTier !== rawSub.planTier ||
+            effectiveSub.priorityProcessing !== rawSub.priorityProcessing) {
             await this.store.saveSubscription(effectiveSub);
         }
+        if ((0, types_1.normalizePlanTierRank)(effectiveSub.planTier) < 2) {
+            throw new types_1.UmeServiceError(403, 'SUBSCRIPTION_UPGRADE_REQUIRED', 'Standard ($5/month) or Premium ($10/month) subscription is required for AI Video Script generation.');
+        }
         const keys = (0, handlers_1.getPeriodKeys)(nowMs);
-        const dailyLimit = getDailyLimitForTier(config, effectiveSub.planTier);
+        const dailyLimit = (0, handlers_1.getDailyLimitForTier)(config, effectiveSub.planTier);
         const usage = await this.store.getDailyUsage(auth.uid, keys.dateKey);
         const usedToday = usage?.generationsUsed ?? 0;
         if (usedToday >= dailyLimit) {
@@ -627,12 +616,17 @@ Include at least 3 well-paced scenes summing up to roughly ${input.durationSecon
             this.store.getOrCreateSubscription(auth.uid),
             this.store.getOrCreateWallet(auth.uid),
         ]);
-        const effectiveSub = getEffectiveSubscription(rawSub, nowMs);
-        if (effectiveSub.status !== rawSub.status || effectiveSub.planTier !== rawSub.planTier) {
+        const effectiveSub = (0, handlers_1.getEffectiveTierAndExpiry)(rawSub, nowMs);
+        if (effectiveSub.status !== rawSub.status ||
+            effectiveSub.planTier !== rawSub.planTier ||
+            effectiveSub.priorityProcessing !== rawSub.priorityProcessing) {
             await this.store.saveSubscription(effectiveSub);
         }
+        if ((0, types_1.normalizePlanTierRank)(effectiveSub.planTier) < 2) {
+            throw new types_1.UmeServiceError(403, 'SUBSCRIPTION_UPGRADE_REQUIRED', 'Standard ($5/month) or Premium ($10/month) subscription is required for AI Video Prompt Plans.');
+        }
         const keys = (0, handlers_1.getPeriodKeys)(nowMs);
-        const dailyLimit = getDailyLimitForTier(config, effectiveSub.planTier);
+        const dailyLimit = (0, handlers_1.getDailyLimitForTier)(config, effectiveSub.planTier);
         const usage = await this.store.getDailyUsage(auth.uid, keys.dateKey);
         const usedToday = usage?.generationsUsed ?? 0;
         if (usedToday >= dailyLimit) {
@@ -751,9 +745,12 @@ Include 3 to 5 sequential scenes covering 0 to ${input.durationSeconds} seconds.
             this.store.getConfig(),
             this.store.getOrCreateSubscription(auth.uid),
         ]);
-        const effectiveSub = getEffectiveSubscription(rawSub, nowMs);
+        const effectiveSub = (0, handlers_1.getEffectiveTierAndExpiry)(rawSub, nowMs);
+        if (effectiveSub.status !== rawSub.status || effectiveSub.planTier !== rawSub.planTier) {
+            await this.store.saveSubscription(effectiveSub);
+        }
         const keys = (0, handlers_1.getPeriodKeys)(nowMs);
-        const dailyLimit = getDailyLimitForTier(config, effectiveSub.planTier);
+        const dailyLimit = (0, handlers_1.getDailyLimitForTier)(config, effectiveSub.planTier);
         const usage = await this.store.getDailyUsage(auth.uid, keys.dateKey);
         const usedToday = usage?.generationsUsed ?? 0;
         if (usedToday >= dailyLimit) {

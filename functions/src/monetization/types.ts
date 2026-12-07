@@ -1,9 +1,48 @@
 import { z } from 'zod';
 
-export type PlanTier = 'FREE' | 'PRO' | 'BUSINESS';
+export type PlanTier = 'FREE' | 'BASIC' | 'STANDARD' | 'PREMIUM' | 'PRO' | 'BUSINESS';
 export type BillingCycle = 'NONE' | 'MONTHLY' | 'ANNUAL' | 'LIFETIME';
-export type SubscriptionStatus = 'ACTIVE' | 'EXPIRED' | 'CANCELLED' | 'PENDING';
+export type SubscriptionStatus =
+  | 'ACTIVE'
+  | 'TRIALING'
+  | 'GRACE_PERIOD'
+  | 'ON_HOLD'
+  | 'PAUSED'
+  | 'EXPIRED'
+  | 'CANCELLED'
+  | 'REVOKED'
+  | 'PENDING';
 export type ReportPeriodType = 'DAILY' | 'WEEKLY' | 'MONTHLY';
+
+export function normalizePlanTierRank(tier: PlanTier | string | undefined): number {
+  switch ((tier ?? 'FREE').toUpperCase()) {
+    case 'PREMIUM':
+    case 'BUSINESS':
+      return 3;
+    case 'STANDARD':
+    case 'PRO':
+      return 2;
+    case 'BASIC':
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+export function getUsdMonthlyPriceForTier(tier: PlanTier): number {
+  switch (tier) {
+    case 'BASIC':
+      return 3;
+    case 'STANDARD':
+    case 'PRO':
+      return 5;
+    case 'PREMIUM':
+    case 'BUSINESS':
+      return 10;
+    default:
+      return 0;
+  }
+}
 
 export class UmeServiceError extends Error {
   constructor(
@@ -63,6 +102,22 @@ export interface UserSubscription {
   currentPeriodEndMs: number;
   lastVerifiedAtMs: number;
   purchaseTokenHash: string;
+  priceUsdMonthly?: number;
+  trialActive?: boolean;
+  paymentIssue?: boolean;
+  priorityProcessing?: boolean;
+  lastStatusReason?: string;
+}
+
+export interface SubscriptionTokenRecord {
+  tokenHash: string;
+  userId: string;
+  productId: string;
+  packageName: string;
+  purchaseToken: string;
+  planTier: PlanTier;
+  status: SubscriptionStatus;
+  updatedAtMs: number;
 }
 
 export interface RewardTransaction {
@@ -90,7 +145,7 @@ export interface PurchaseTransaction {
   currencyCode: string;
   creditsGranted: number;
   planGranted: PlanTier | 'NONE';
-  verificationStatus: 'VERIFIED_PLAY_API' | 'PENDING_PLAY_API_CREDENTIALS';
+  verificationStatus: 'VERIFIED_PLAY_API' | 'PENDING_PLAY_API_CREDENTIALS' | 'REFUNDED_REVOKED';
   verifiedAtMs: number;
   createdAtMs: number;
 }
@@ -132,6 +187,9 @@ export interface AffiliateEvent {
 }
 
 export interface SubscriptionProductConfig {
+  basicMonthlyProductId: string;
+  standardMonthlyProductId: string;
+  premiumMonthlyProductId: string;
   proMonthlyProductId: string;
   proAnnualProductId: string;
   businessMonthlyProductId: string;
@@ -190,6 +248,9 @@ export interface MonetizationConfig {
   rewardedAdCreditAmount: number;
   dailyRewardedAdCap: number;
   freeDailyAiLimit: number;
+  basicDailyAiLimit: number;
+  standardDailyAiLimit: number;
+  premiumDailyAiLimit: number;
   proDailyAiLimit: number;
   businessDailyAiLimit: number;
   subscriptionProducts: SubscriptionProductConfig;
@@ -265,10 +326,16 @@ export const DefaultMonetizationConfig: MonetizationConfig = {
   rewardedAdCreditAmount: 5,
   dailyRewardedAdCap: 10,
   freeDailyAiLimit: 10,
+  basicDailyAiLimit: 50,
+  standardDailyAiLimit: 250,
+  premiumDailyAiLimit: 2000,
   proDailyAiLimit: 250,
   businessDailyAiLimit: 2000,
-  // Do NOT invent Play Store subscription SKUs; admin sets exact Play Console IDs
+  // USD Monthly Google Play Subscription SKUs + legacy admin overrides
   subscriptionProducts: {
+    basicMonthlyProductId: 'basic_monthly_usd_3',
+    standardMonthlyProductId: 'standard_monthly_usd_5',
+    premiumMonthlyProductId: 'premium_monthly_usd_10',
     proMonthlyProductId: '',
     proAnnualProductId: '',
     businessMonthlyProductId: '',
@@ -356,9 +423,15 @@ export const UpdateMonetizationConfigSchema = z.object({
   rewardedAdCreditAmount: z.number().int().min(1).max(100),
   dailyRewardedAdCap: z.number().int().min(1).max(100),
   freeDailyAiLimit: z.number().int().min(1).max(1000),
+  basicDailyAiLimit: z.number().int().min(1).max(10000).optional(),
+  standardDailyAiLimit: z.number().int().min(10).max(50000).optional(),
+  premiumDailyAiLimit: z.number().int().min(50).max(200000).optional(),
   proDailyAiLimit: z.number().int().min(10).max(50000),
   businessDailyAiLimit: z.number().int().min(50).max(200000),
   subscriptionProducts: z.object({
+    basicMonthlyProductId: z.string().max(120).optional(),
+    standardMonthlyProductId: z.string().max(120).optional(),
+    premiumMonthlyProductId: z.string().max(120).optional(),
     proMonthlyProductId: z.string().max(120),
     proAnnualProductId: z.string().max(120),
     businessMonthlyProductId: z.string().max(120),
@@ -391,6 +464,6 @@ export const UpdateMonetizationConfigSchema = z.object({
 export const AdminAdjustUserSchema = z.object({
   targetUserId: z.string().min(3).max(128),
   creditDelta: z.number().int().min(-10000).max(100000).optional().default(0),
-  planTier: z.enum(['FREE', 'PRO', 'BUSINESS']).optional(),
+  planTier: z.enum(['FREE', 'BASIC', 'STANDARD', 'PREMIUM', 'PRO', 'BUSINESS']).optional(),
   reason: z.string().min(3).max(200),
 });

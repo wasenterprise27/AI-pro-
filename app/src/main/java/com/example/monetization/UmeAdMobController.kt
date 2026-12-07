@@ -75,9 +75,9 @@ object UmeAdMobController {
     fun shouldShowAdsForTier(tier: UmePlanTier, config: UmeMonetizationConfig): Boolean {
         if (!config.monetizationEnabled) return false
         return when (tier) {
-            UmePlanTier.BUSINESS -> !config.adsRemovedForBusiness
-            UmePlanTier.PRO -> !config.adsReducedForPro
-            UmePlanTier.FREE -> true
+            UmePlanTier.PREMIUM, UmePlanTier.BUSINESS -> !config.adsRemovedForBusiness
+            UmePlanTier.STANDARD, UmePlanTier.PRO -> !config.adsReducedForPro
+            UmePlanTier.BASIC, UmePlanTier.FREE -> true
         }
     }
 

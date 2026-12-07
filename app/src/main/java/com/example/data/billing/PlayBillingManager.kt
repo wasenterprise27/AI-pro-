@@ -113,10 +113,6 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
         // Pre-populate catalog so products are visible immediately
         populateFallbackProducts()
 
-        // Load cached verified status
-        _isLifetimeProPurchased.value = prefs?.getBoolean(KEY_IS_LIFETIME_PRO, false) ?: false
-        _isBusinessPassPurchased.value = prefs?.getBoolean(KEY_IS_BUSINESS_PASS, false) ?: false
-
         billingClient = BillingClient.newBuilder(context.applicationContext)
             .setListener(this)
             .enablePendingPurchases(
@@ -543,15 +539,15 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
         wallet: UmeWallet,
         subscription: UmeSubscription
     ) {
+        val effectiveTier = subscription.effectivePlanTier()
         withContext(Dispatchers.Main) {
             AuthManager.applyServerMonetizationSnapshot(
                 availableCredits = wallet.availableCredits,
-                planTier = subscription.planTier.displayName
+                planTier = effectiveTier.displayName
             )
             when (productId) {
                 PRODUCT_LIFETIME_PRO -> {
-                    _isLifetimeProPurchased.value = true
-                    prefs?.edit()?.putBoolean(KEY_IS_LIFETIME_PRO, true)?.apply()
+                    _isLifetimeProPurchased.value = effectiveTier.effectiveRank >= 2
                     _purchaseEvents.tryEmit(
                         BillingPurchaseEvent.Success(
                             productId = productId,
@@ -561,8 +557,7 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
                     _statusMessage.value = "Pro Lifetime Access Active"
                 }
                 PRODUCT_BUSINESS_PASS -> {
-                    _isBusinessPassPurchased.value = true
-                    prefs?.edit()?.putBoolean(KEY_IS_BUSINESS_PASS, true)?.apply()
+                    _isBusinessPassPurchased.value = effectiveTier.effectiveRank >= 3
                     _purchaseEvents.tryEmit(
                         BillingPurchaseEvent.Success(
                             productId = productId,
@@ -581,17 +576,15 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
                     _statusMessage.value = "Wallet: ${wallet.availableCredits} Credits"
                 }
                 else -> {
-                    if (subscription.planTier.name != "FREE") {
-                        _isLifetimeProPurchased.value = subscription.planTier.name == "PRO"
-                        _isBusinessPassPurchased.value = subscription.planTier.name == "BUSINESS"
-                        _purchaseEvents.tryEmit(
-                            BillingPurchaseEvent.Success(
-                                productId = productId,
-                                message = "${subscription.planTier.displayName} Subscription active! Wallet: ${wallet.availableCredits} credits."
-                            )
+                    _isLifetimeProPurchased.value = effectiveTier.effectiveRank == 2
+                    _isBusinessPassPurchased.value = effectiveTier.effectiveRank >= 3
+                    _purchaseEvents.tryEmit(
+                        BillingPurchaseEvent.Success(
+                            productId = productId,
+                            message = "${effectiveTier.displayName} Subscription (${subscription.status})! Wallet: ${wallet.availableCredits} credits."
                         )
-                        _statusMessage.value = "${subscription.planTier.displayName} Subscription Active"
-                    }
+                    )
+                    _statusMessage.value = "${effectiveTier.displayName} Plan Active"
                 }
             }
         }
@@ -603,32 +596,35 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
     fun restorePurchases(silent: Boolean = false) {
         val client = billingClient
         if (client == null || !client.isReady || _isSandboxMode.value) {
-            val isPro = prefs?.getBoolean(KEY_IS_LIFETIME_PRO, false) ?: false
-            val isBiz = prefs?.getBoolean(KEY_IS_BUSINESS_PASS, false) ?: false
-            var count = 0
-            if (isPro) {
-                _isLifetimeProPurchased.value = true
-                AuthManager.updatePlanTier("Pro")
-                count++
-            }
-            if (isBiz) {
-                _isBusinessPassPurchased.value = true
-                AuthManager.updatePlanTier("Business")
-                count++
-            }
-            if (!silent) {
-                if (count > 0) {
-                    _purchaseEvents.tryEmit(
-                        BillingPurchaseEvent.Restored(
-                            count = count,
-                            message = "Restored $count active purchase(s) successfully!"
+            scope.launch {
+                val synced = UmeBackendRepository.syncSubscriptionStatus()
+                if (synced is UmeApiResult.Success) {
+                    val (sub, wallet, _) = synced.data
+                    val effectiveTier = sub.effectivePlanTier()
+                    withContext(Dispatchers.Main) {
+                        _isLifetimeProPurchased.value = effectiveTier.effectiveRank == 2
+                        _isBusinessPassPurchased.value = effectiveTier.effectiveRank >= 3
+                        AuthManager.applyServerMonetizationSnapshot(
+                            availableCredits = wallet.availableCredits,
+                            planTier = effectiveTier.displayName
                         )
-                    )
-                } else {
+                    }
+                    if (!silent) {
+                        _purchaseEvents.tryEmit(
+                            BillingPurchaseEvent.Restored(
+                                count = if (effectiveTier.effectiveRank > 0) 1 else 0,
+                                message = if (effectiveTier.effectiveRank > 0) {
+                                    "Synced ${effectiveTier.displayName} subscription (${sub.status}) from server."
+                                } else {
+                                    "No active paid subscription found for this account."
+                                }
+                            )
+                        )
+                    }
+                } else if (!silent) {
                     _purchaseEvents.tryEmit(
-                        BillingPurchaseEvent.Restored(
-                            count = 0,
-                            message = "No prior active purchases found for this account."
+                        BillingPurchaseEvent.Error(
+                            "Google Play Store is unavailable on this device. Connect to Google Play to restore purchases."
                         )
                     )
                 }

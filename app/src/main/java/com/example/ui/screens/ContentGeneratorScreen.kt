@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.admob.AdMobBanner
 import com.example.data.admob.AdMobInterstitialHelper
 import com.google.android.gms.ads.AdSize
+import com.example.monetization.UmePlanTier
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ContentViewModel
 
@@ -30,7 +31,8 @@ import com.example.ui.viewmodel.ContentViewModel
 @Composable
 fun ContentGeneratorScreen(
     viewModel: ContentViewModel,
-    onNavigateToResults: () -> Unit = {}
+    onNavigateToResults: () -> Unit = {},
+    onOpenSubscriptionPlans: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isGenerating by viewModel.isGenerating.collectAsState()
@@ -72,6 +74,10 @@ fun ContentGeneratorScreen(
         }
     }
 
+    val planTierEnum = remember(userPlanTier) { UmePlanTier.fromString(userPlanTier) }
+    val advancedFormatKeys = remember { setOf("BLOG", "EMAIL", "AD_COPY") }
+    val isSelectedFormatLocked = selectedType in advancedFormatKeys && !planTierEnum.supportsAdvancedContent
+
     val contentTypes = listOf(
         "CAPTION" to "Social Caption",
         "PRODUCT_DESC" to "Product Description",
@@ -111,13 +117,25 @@ fun ContentGeneratorScreen(
             Spacer(modifier = Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(contentTypes) { (typeKey, typeLabel) ->
+                    val needsStandard = typeKey in advancedFormatKeys && !planTierEnum.supportsAdvancedContent
                     FilterChip(
                         selected = selectedType == typeKey,
                         onClick = {
                             selectedType = typeKey
                             viewModel.clearGenerationError()
                         },
-                        label = { Text(typeLabel) },
+                        label = {
+                            Text(if (needsStandard) "$typeLabel • \$5/mo" else typeLabel)
+                        },
+                        leadingIcon = if (needsStandard) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Requires Standard or Premium plan",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        } else null,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = IndigoPrimary,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary
@@ -299,6 +317,47 @@ fun ContentGeneratorScreen(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
+                    if (isSelectedFormatLocked) {
+                        Surface(
+                            color = IndigoPrimary.copy(alpha = 0.1f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, IndigoPrimary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("content_upgrade_gate_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Advanced Format Locked — Standard (\$5/month) Required",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = IndigoPrimary
+                                )
+                                Text(
+                                    text = "Long-form Blog Posts, Email Newsletters, and Ad Copy unlock on Standard (\$5/mo USD) or Premium (\$10/mo USD). Switch to Social Caption/Product Description/Story or upgrade via Google Play.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = onOpenSubscriptionPlans,
+                                    colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("content_upgrade_cta_btn")
+                                ) {
+                                    Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Upgrade to Standard (\$5/mo USD)", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+
                     Button(
                         onClick = {
                             viewModel.generateContent(
@@ -315,7 +374,7 @@ fun ContentGeneratorScreen(
                             .testTag("generate_content_button"),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
-                        enabled = !isGenerating
+                        enabled = !isGenerating && !isSelectedFormatLocked
                     ) {
                         if (isGenerating) {
                             CircularProgressIndicator(

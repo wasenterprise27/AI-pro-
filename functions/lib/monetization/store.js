@@ -25,6 +25,11 @@ function makeDefaultSubscription(userId, nowMs = Date.now()) {
         currentPeriodEndMs: 0,
         lastVerifiedAtMs: nowMs,
         purchaseTokenHash: '',
+        priceUsdMonthly: 0,
+        trialActive: false,
+        paymentIssue: false,
+        priorityProcessing: false,
+        lastStatusReason: '',
     };
 }
 function makeEmptyReport(periodType, periodKey, nowMs = Date.now()) {
@@ -131,6 +136,24 @@ class FirestoreUmeStore {
         const snap = await this.db.collection('user_subscriptions').limit(limit).get();
         return snap.docs.map((d) => d.data());
     }
+    async saveSubscriptionToken(record) {
+        await this.db.collection('subscription_tokens').doc(record.tokenHash).set(record, { merge: true });
+    }
+    async getSubscriptionToken(tokenHash) {
+        if (!tokenHash)
+            return null;
+        const snap = await this.db.collection('subscription_tokens').doc(tokenHash).get();
+        return snap.exists ? snap.data() : null;
+    }
+    async getLatestSubscriptionTokenForUser(userId) {
+        const snap = await this.db
+            .collection('subscription_tokens')
+            .where('userId', '==', userId)
+            .orderBy('updatedAtMs', 'desc')
+            .limit(1)
+            .get();
+        return snap.empty ? null : snap.docs[0].data();
+    }
     async createRewardNonce(reward) {
         await this.db.collection('reward_transactions').doc(reward.rewardId).set(reward);
     }
@@ -181,6 +204,24 @@ class FirestoreUmeStore {
     }
     async savePurchaseTransaction(tx) {
         await this.db.collection('purchase_transactions').doc(tx.txId).set(tx, { merge: true });
+    }
+    async markPurchaseRevoked(tokenHash, nowMs) {
+        if (!tokenHash)
+            return;
+        const deterministicRef = this.db.collection('purchase_transactions').doc(tokenHash);
+        const snap = await deterministicRef.get();
+        if (snap.exists) {
+            await deterministicRef.set({ verificationStatus: 'REFUNDED_REVOKED', verifiedAtMs: nowMs }, { merge: true });
+            return;
+        }
+        const querySnap = await this.db
+            .collection('purchase_transactions')
+            .where('purchaseTokenHash', '==', tokenHash)
+            .limit(1)
+            .get();
+        if (!querySnap.empty) {
+            await querySnap.docs[0].ref.set({ verificationStatus: 'REFUNDED_REVOKED', verifiedAtMs: nowMs }, { merge: true });
+        }
     }
     async listPurchases(userId, limit = 100) {
         const base = userId
@@ -716,6 +757,7 @@ class InMemoryUmeStore {
         this.wallets = new Map();
         this.walletTxs = new Map();
         this.subscriptions = new Map();
+        this.subscriptionTokens = new Map();
         this.rewards = new Map();
         this.purchases = new Map();
         this.adEvents = new Map();
@@ -775,6 +817,19 @@ class InMemoryUmeStore {
     async listSubscriptions(limit = 100) {
         return Array.from(this.subscriptions.values()).slice(0, limit);
     }
+    async saveSubscriptionToken(record) {
+        this.subscriptionTokens.set(record.tokenHash, { ...record });
+    }
+    async getSubscriptionToken(tokenHash) {
+        const rec = this.subscriptionTokens.get(tokenHash);
+        return rec ? { ...rec } : null;
+    }
+    async getLatestSubscriptionTokenForUser(userId) {
+        const matches = Array.from(this.subscriptionTokens.values())
+            .filter((t) => t.userId === userId)
+            .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+        return matches[0] ? { ...matches[0] } : null;
+    }
     async createRewardNonce(reward) {
         this.rewards.set(reward.rewardId, { ...reward });
     }
@@ -821,6 +876,28 @@ class InMemoryUmeStore {
     }
     async savePurchaseTransaction(tx) {
         this.purchases.set(tx.txId, { ...tx });
+    }
+    async markPurchaseRevoked(tokenHash, nowMs) {
+        if (!tokenHash)
+            return;
+        const direct = this.purchases.get(tokenHash);
+        if (direct) {
+            this.purchases.set(tokenHash, {
+                ...direct,
+                verificationStatus: 'REFUNDED_REVOKED',
+                verifiedAtMs: nowMs,
+            });
+            return;
+        }
+        for (const [k, p] of this.purchases.entries()) {
+            if (p.purchaseTokenHash === tokenHash) {
+                this.purchases.set(k, {
+                    ...p,
+                    verificationStatus: 'REFUNDED_REVOKED',
+                    verifiedAtMs: nowMs,
+                });
+            }
+        }
     }
     async listPurchases(userId, limit = 100) {
         return Array.from(this.purchases.values())

@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -215,39 +217,106 @@ fun VideoStudioHeaderBar(
 @Composable
 fun LocalMp4VideoPlayer(
     videoFile: File,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    title: String = "AI Generated Video",
+    aspectRatioHint: String = "9:16"
 ) {
     val context = LocalContext.current
     val player = remember(videoFile.absolutePath) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.fromFile(videoFile)))
-            repeatMode = Player.REPEAT_MODE_ONE
-            prepare()
-        }
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .apply {
+                setMediaItem(MediaItem.fromUri(Uri.fromFile(videoFile)))
+                repeatMode = Player.REPEAT_MODE_ONE
+                prepare()
+            }
     }
+    var isMuted by remember(videoFile.absolutePath) { mutableStateOf(false) }
+
     DisposableEffect(videoFile.absolutePath) {
         onDispose {
             player.release()
         }
     }
-    AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                this.player = player
-                useController = true
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    this.player = player
+                    useController = true
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { view -> view.player = player },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(230.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(RoyalBlueDeep)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = {
+                    isMuted = !isMuted
+                    player.volume = if (isMuted) 0f else 1f
+                },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("local_video_mute_btn")
+            ) {
+                Icon(
+                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = if (isMuted) "Unmute video" else "Mute video",
+                    modifier = Modifier.size(16.dp)
                 )
             }
-        },
-        update = { view -> view.player = player },
-        modifier = modifier
-            .fillMaxWidth()
-            .height(230.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(RoyalBlueDeep)
-    )
+            Button(
+                onClick = {
+                    player.pause()
+                    com.example.videoplayer.VideoPlaybackController.getInstance(context).playVideo(
+                        com.example.videoplayer.VideoPlaybackRequest(
+                            id = videoFile.absolutePath,
+                            title = title,
+                            subtitle = "Local MP4 • ExoPlayer",
+                            uriString = Uri.fromFile(videoFile).toString(),
+                            mimeType = "video/mp4",
+                            aspectRatioHint = aspectRatioHint,
+                            sourceType = com.example.videoplayer.VideoSourceType.AI_GENERATED_CLIP
+                        ),
+                        openModal = true,
+                        autoPlay = true
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = VibrantPurple),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("local_video_open_full_player_btn")
+            ) {
+                Icon(Icons.Default.PictureInPictureAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Fullscreen / PiP / Background", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
 }
 
 @Composable

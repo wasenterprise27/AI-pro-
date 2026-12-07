@@ -30,7 +30,8 @@ fun VideoLibraryTab(
     onOpenInEditor: (VideoProject) -> Unit,
     onDownloadJobGallery: (VideoJob) -> Unit,
     onDeleteProject: (String) -> Unit,
-    onReportProject: (jobId: String, projectId: String, reason: String, details: String) -> Unit
+    onReportProject: (jobId: String, projectId: String, reason: String, details: String) -> Unit,
+    onPlayProject: (VideoProject) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedFolderId by remember { mutableStateOf("") }
@@ -178,6 +179,21 @@ fun VideoLibraryTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (project.jobId.isNotBlank() || project.videoUrl.isNotBlank()) {
+                            Button(
+                                onClick = { onPlayProject(project) },
+                                colors = ButtonDefaults.buttonColors(containerColor = VibrantPurple),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("library_play_project_btn_${project.projectId}")
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Play", fontSize = 11.sp)
+                            }
+                        }
+
                         Button(
                             onClick = { onOpenInEditor(project) },
                             colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary),

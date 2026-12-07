@@ -1,15 +1,30 @@
 package com.example.monetization
 
-enum class UmePlanTier(val displayName: String) {
-    FREE("Free"),
-    PRO("Pro"),
-    BUSINESS("Business");
+enum class UmePlanTier(
+    val displayName: String,
+    val effectiveRank: Int,
+    val monthlyUsd: Int
+) {
+    FREE("Free", 0, 0),
+    BASIC("Basic", 1, 3),
+    STANDARD("Standard", 2, 5),
+    PRO("Pro", 2, 5),
+    PREMIUM("Premium", 3, 10),
+    BUSINESS("Business", 3, 10);
+
+    val supportsAdvancedContent: Boolean get() = effectiveRank >= 2
+    val supportsVideoGenerator: Boolean get() = effectiveRank >= 2
+    val supportsVideoDirector: Boolean get() = effectiveRank >= 3
+    val hasPriorityProcessing: Boolean get() = effectiveRank >= 3
 
     companion object {
         fun fromString(raw: String?): UmePlanTier {
             return when (raw?.trim()?.uppercase()) {
+                "PREMIUM" -> PREMIUM
                 "BUSINESS", "ENTERPRISE" -> BUSINESS
+                "STANDARD" -> STANDARD
                 "PRO" -> PRO
+                "BASIC" -> BASIC
                 else -> FREE
             }
         }
@@ -71,8 +86,30 @@ data class UmeSubscription(
     val autoRenewing: Boolean = false,
     val currentPeriodEndMs: Long = 0L,
     val lastVerifiedAtMs: Long = 0L,
-    val purchaseTokenHash: String = ""
-)
+    val purchaseTokenHash: String = "",
+    val priceUsdMonthly: Double = 0.0,
+    val trialActive: Boolean = false,
+    val paymentIssue: Boolean = false,
+    val priorityProcessing: Boolean = false,
+    val lastStatusReason: String = ""
+) {
+    fun isEntitled(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (planTier == UmePlanTier.FREE) return false
+        val upperStatus = status.trim().uppercase()
+        if (upperStatus in setOf("EXPIRED", "REVOKED", "ON_HOLD", "PAUSED")) return false
+        if (billingCycle != UmeBillingCycle.LIFETIME &&
+            currentPeriodEndMs > 0L &&
+            nowMs > currentPeriodEndMs
+        ) {
+            return false
+        }
+        return true
+    }
+
+    fun effectivePlanTier(nowMs: Long = System.currentTimeMillis()): UmePlanTier {
+        return if (isEntitled(nowMs)) planTier else UmePlanTier.FREE
+    }
+}
 
 data class UmeRewardTransaction(
     val rewardId: String = "",
@@ -136,6 +173,9 @@ data class UmeRevenueDashboardData(
 )
 
 data class UmeSubscriptionProductsConfig(
+    val basicMonthlyProductId: String = "basic_monthly_usd_3",
+    val standardMonthlyProductId: String = "standard_monthly_usd_5",
+    val premiumMonthlyProductId: String = "premium_monthly_usd_10",
     val proMonthlyProductId: String = "",
     val proAnnualProductId: String = "",
     val businessMonthlyProductId: String = "",
@@ -178,7 +218,10 @@ data class UmeMonetizationConfig(
     val rewardedAdCreditAmount: Int = 5,
     val dailyRewardedAdCap: Int = 10,
     val freeDailyAiLimit: Int = 10,
+    val basicDailyAiLimit: Int = 50,
+    val standardDailyAiLimit: Int = 250,
     val proDailyAiLimit: Int = 250,
+    val premiumDailyAiLimit: Int = 2000,
     val businessDailyAiLimit: Int = 2000,
     val subscriptionProducts: UmeSubscriptionProductsConfig = UmeSubscriptionProductsConfig(),
     val iapProducts: UmeIapProductsConfig = UmeIapProductsConfig(),

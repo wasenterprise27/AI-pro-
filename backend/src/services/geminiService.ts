@@ -408,14 +408,36 @@ Return ONLY valid JSON with fields:
 }
 Tailor every field accurately for ${params.contentType} on ${params.platform}.`;
 
-    const model = sanitizeModelName('gemini-2.5-flash');
+    const parsed = await this.generateJsonContent(prompt, 0.75);
+    return {
+      title: String(parsed.title ?? `${params.platform}: ${params.topicOrUrl}`).trim(),
+      contentType: params.contentType,
+      platform: params.platform,
+      hooks: Array.isArray(parsed.hooks) ? parsed.hooks.map(String).filter(Boolean) : [],
+      benefits: Array.isArray(parsed.benefits) ? parsed.benefits.map(String).filter(Boolean) : [],
+      introduction: String(parsed.introduction ?? '').trim(),
+      captionsAndBody: String(parsed.captionsAndBody ?? '').trim(),
+      conclusion: String(parsed.conclusion ?? '').trim(),
+      cta: String(parsed.cta ?? '').trim(),
+      hashtags: Array.isArray(parsed.hashtags) ? parsed.hashtags.map(String).filter(Boolean) : [],
+      seoKeywords: Array.isArray(parsed.seoKeywords) ? parsed.seoKeywords.map(String).filter(Boolean) : [],
+      viralScore: typeof parsed.viralScore === 'number' ? parsed.viralScore : 89,
+    };
+  }
+
+  private async generateJsonContent(
+    prompt: string,
+    temperature = 0.7,
+    modelName = 'gemini-2.5-flash'
+  ): Promise<Record<string, unknown>> {
+    const model = sanitizeModelName(modelName);
     const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
     const rawResponse = await this.requestJson(url, {
       method: 'POST',
       body: {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: {
-          temperature: 0.75,
+          temperature,
           responseMimeType: 'application/json',
         },
       },
@@ -434,20 +456,217 @@ Tailor every field accurately for ${params.contentType} on ${params.platform}.`;
     if (!cleaned) {
       throw new GeminiApiError('Gemini returned empty content.', 502);
     }
-    const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+    try {
+      return JSON.parse(cleaned) as Record<string, unknown>;
+    } catch {
+      throw new GeminiApiError('Gemini returned malformed JSON content.', 502);
+    }
+  }
+
+  public async generateVideoScript(params: {
+    topic: string;
+    platform: string;
+    tone: string;
+    durationSeconds: number;
+  }): Promise<Record<string, unknown>> {
+    const prompt = `You are a senior short-form & YouTube video scriptwriter.
+Topic: ${params.topic}
+Target Platform: ${params.platform}
+Tone: ${params.tone}
+Target Duration: ${params.durationSeconds} seconds
+
+Return ONLY valid JSON:
+{
+  "title": string,
+  "hooks": string[],
+  "captionsAndBody": string,
+  "cta": string,
+  "hashtags": string[],
+  "seoKeywords": string[],
+  "viralScore": number,
+  "videoScenes": [
+    {
+      "sceneNumber": number,
+      "durationSeconds": number,
+      "visualCue": string,
+      "voiceover": string,
+      "onScreenText": string
+    }
+  ]
+}`;
+    const parsed = await this.generateJsonContent(prompt, 0.75);
     return {
-      title: String(parsed.title ?? `${params.platform}: ${params.topicOrUrl}`).trim(),
-      contentType: params.contentType,
+      title: String(parsed.title ?? `Video Script: ${params.topic}`).trim(),
+      contentType: 'VIDEO_SCRIPT',
       platform: params.platform,
       hooks: Array.isArray(parsed.hooks) ? parsed.hooks.map(String).filter(Boolean) : [],
-      benefits: Array.isArray(parsed.benefits) ? parsed.benefits.map(String).filter(Boolean) : [],
-      introduction: String(parsed.introduction ?? '').trim(),
       captionsAndBody: String(parsed.captionsAndBody ?? '').trim(),
-      conclusion: String(parsed.conclusion ?? '').trim(),
-      cta: String(parsed.cta ?? '').trim(),
+      cta: String(parsed.cta ?? 'Follow and save for more!').trim(),
       hashtags: Array.isArray(parsed.hashtags) ? parsed.hashtags.map(String).filter(Boolean) : [],
       seoKeywords: Array.isArray(parsed.seoKeywords) ? parsed.seoKeywords.map(String).filter(Boolean) : [],
-      viralScore: typeof parsed.viralScore === 'number' ? parsed.viralScore : 89,
+      viralScore: typeof parsed.viralScore === 'number' ? parsed.viralScore : 90,
+      videoScenes: Array.isArray(parsed.videoScenes) ? parsed.videoScenes : [],
     };
+  }
+
+  public async generateVideoPromptPlan(params: {
+    prompt: string;
+    engine: string;
+    style: string;
+    durationSeconds: number;
+    aspectRatio: string;
+    resolution: string;
+    cameraMotion: string;
+    voiceoverVoice: string;
+    musicTrack: string;
+  }): Promise<Record<string, unknown>> {
+    const prompt = `You are an AI Video Production Director creating a cohesive multi-shot scene timeline.
+Prompt: ${params.prompt}
+Engine: ${params.engine}
+Visual Style: ${params.style}
+Total Duration: ${params.durationSeconds} seconds
+Aspect Ratio: ${params.aspectRatio}
+Camera Motion: ${params.cameraMotion}
+Music: ${params.musicTrack}
+Voiceover Voice: ${params.voiceoverVoice}
+
+Return ONLY valid JSON:
+{
+  "title": string,
+  "viralScore": number,
+  "tags": string[],
+  "scenes": [
+    {
+      "sceneNumber": number,
+      "startSec": number,
+      "endSec": number,
+      "visualDescription": string,
+      "captionOverlay": string,
+      "cameraMove": string
+    }
+  ]
+}`;
+    const parsed = await this.generateJsonContent(prompt, 0.75);
+    return {
+      title: String(parsed.title ?? `AI Video: ${params.prompt.slice(0, 40)}`).trim(),
+      durationSeconds: params.durationSeconds,
+      aspectRatio: params.aspectRatio,
+      resolution: params.resolution,
+      engine: params.engine,
+      style: params.style,
+      cameraMotion: params.cameraMotion,
+      musicTrack: params.musicTrack,
+      voiceoverVoice: params.voiceoverVoice,
+      viralScore: typeof parsed.viralScore === 'number' ? parsed.viralScore : 91,
+      tags: Array.isArray(parsed.tags) ? parsed.tags.map(String).filter(Boolean) : ['#AIVideo'],
+      scenes: Array.isArray(parsed.scenes) ? parsed.scenes : [],
+    };
+  }
+
+  public async generateDirectorStoryboard(params: {
+    workflowType: string;
+    ideaOrScript: string;
+    productDetails: string;
+    targetAudience: string;
+    tone: string;
+    sceneCount: number;
+    aspectRatio: string;
+  }): Promise<Record<string, unknown>> {
+    const prompt = `You are an expert AI Video Director crafting a shot-by-shot commercial storyboard.
+Workflow: ${params.workflowType}
+Idea/Script: ${params.ideaOrScript}
+Product Details: ${params.productDetails || 'N/A'}
+Target Audience: ${params.targetAudience || 'Social media creators'}
+Tone: ${params.tone}
+Scene Count: ${params.sceneCount}
+Aspect Ratio: ${params.aspectRatio}
+
+Return ONLY valid JSON:
+{
+  "title": string,
+  "productionNotes": string,
+  "storyboardScenes": [
+    {
+      "sceneNumber": number,
+      "durationSeconds": number,
+      "cameraAngle": string,
+      "lighting": string,
+      "transition": string,
+      "visualPrompt": string,
+      "voiceover": string,
+      "onScreenText": string,
+      "musicCue": string
+    }
+  ]
+}`;
+    const parsed = await this.generateJsonContent(prompt, 0.7);
+    return {
+      title: String(parsed.title ?? `Director Storyboard: ${params.ideaOrScript.slice(0, 40)}`).trim(),
+      workflowType: params.workflowType,
+      aspectRatio: params.aspectRatio,
+      sceneCount: params.sceneCount,
+      productionNotes: String(parsed.productionNotes ?? '').trim(),
+      storyboardScenes: Array.isArray(parsed.storyboardScenes) ? parsed.storyboardScenes : [],
+    };
+  }
+
+  public async generateAffiliateBundle(params: {
+    productUrl: string;
+    productTitle?: string;
+    affiliateTag?: string;
+    targetAudience?: string;
+  }): Promise<Record<string, unknown>> {
+    const prompt = `You are an elite affiliate marketing conversion copywriter.
+Product URL: ${params.productUrl}
+Product Hint: ${params.productTitle || 'Analyze from URL/context'}
+Affiliate Tag: ${params.affiliateTag || 'none'}
+Audience: ${params.targetAudience || 'Online shoppers'}
+
+Return ONLY valid JSON:
+{
+  "title": string,
+  "productDescription": string,
+  "salesCopy": string,
+  "tiktokScript": string,
+  "facebookPost": string,
+  "instagramCaption": string,
+  "youtubeDescription": string,
+  "seoKeywords": string[]
+}`;
+    const parsed = await this.generateJsonContent(prompt, 0.7);
+    return {
+      title: String(parsed.title ?? params.productTitle ?? 'Affiliate Product Campaign').trim(),
+      productDescription: String(parsed.productDescription ?? '').trim(),
+      salesCopy: String(parsed.salesCopy ?? '').trim(),
+      tiktokScript: String(parsed.tiktokScript ?? '').trim(),
+      facebookPost: String(parsed.facebookPost ?? '').trim(),
+      instagramCaption: String(parsed.instagramCaption ?? '').trim(),
+      youtubeDescription: String(parsed.youtubeDescription ?? '').trim(),
+      seoKeywords: Array.isArray(parsed.seoKeywords) ? parsed.seoKeywords.map(String).filter(Boolean) : [],
+    };
+  }
+
+  public async chatAssistant(params: {
+    prompt: string;
+    systemContext?: string;
+  }): Promise<string> {
+    const model = sanitizeModelName('gemini-2.5-flash');
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
+    const body: Record<string, unknown> = {
+      contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
+      generationConfig: { temperature: 0.7 },
+    };
+    if (params.systemContext?.trim()) {
+      body.systemInstruction = { parts: [{ text: params.systemContext.trim() }] };
+    }
+    const rawResponse = await this.requestJson(url, { method: 'POST', body });
+    const candidates = rawResponse.candidates as
+      | Array<{ content?: { parts?: Array<{ text?: string }> } }>
+      | undefined;
+    const reply = candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+    if (!reply) {
+      throw new GeminiApiError('Gemini assistant returned an empty reply.', 502);
+    }
+    return reply;
   }
 }

@@ -76,35 +76,77 @@ class UmeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun syncSubscriptionNow(context: Context = getApplication()) {
+        viewModelScope.launch {
+            _isLoading.value = true
+            when (val syncRes = UmeBackendRepository.syncSubscriptionStatus()) {
+                is UmeApiResult.Success -> {
+                    val (sub, wallet, limit) = syncRes.data
+                    _subscription.value = sub
+                    _wallet.value = wallet
+                    _dailyLimit.value = limit
+                    AuthManager.applyServerMonetizationSnapshot(
+                        availableCredits = wallet.availableCredits,
+                        planTier = sub.effectivePlanTier().displayName
+                    )
+                    _statusMessage.value = "Subscription synced: ${sub.effectivePlanTier().displayName} (${sub.status})."
+                }
+                is UmeApiResult.Error -> {
+                    _statusMessage.value = syncRes.message
+                }
+            }
+            _isLoading.value = false
+        }
+    }
+
     fun refreshAll(context: Context = getApplication(), preserveStatusMessage: Boolean = false) {
         viewModelScope.launch {
             _isLoading.value = true
             when (val stateRes = UmeBackendRepository.fetchUserState()) {
                 is UmeApiResult.Success -> {
                     val data = stateRes.data
-                    _wallet.value = data.wallet
-                    _subscription.value = data.subscription
+                    var resolvedSub = data.subscription
+                    var resolvedWallet = data.wallet
+                    var resolvedLimit = data.dailyLimit
+
+                    // Cross-device expiry/hold/refund check on active/non-lifetime subscriptions
+                    if (data.subscription.planTier != UmePlanTier.FREE &&
+                        data.subscription.billingCycle != UmeBillingCycle.LIFETIME
+                    ) {
+                        when (val synced = UmeBackendRepository.syncSubscriptionStatus()) {
+                            is UmeApiResult.Success -> {
+                                resolvedSub = synced.data.first
+                                resolvedWallet = synced.data.second
+                                resolvedLimit = synced.data.third
+                            }
+                            is UmeApiResult.Error -> Unit
+                        }
+                    }
+
+                    _wallet.value = resolvedWallet
+                    _subscription.value = resolvedSub
                     _transactions.value = data.transactions
                     _rewards.value = data.rewards
                     _purchases.value = data.purchases
                     _config.value = data.config
                     _isAdmin.value = data.isAdmin
                     _dailyUsed.value = data.dailyUsed
-                    _dailyLimit.value = data.dailyLimit
+                    _dailyLimit.value = resolvedLimit
                     if (!preserveStatusMessage) {
                         _statusMessage.value = null
                     }
 
+                    val effectiveTier = resolvedSub.effectivePlanTier()
                     AuthManager.applyServerMonetizationSnapshot(
-                        availableCredits = data.wallet.availableCredits,
-                        planTier = data.subscription.planTier.displayName
+                        availableCredits = resolvedWallet.availableCredits,
+                        planTier = effectiveTier.displayName
                     )
 
                     UmeAdMobController.applyConfigToAdMobManager(data.config)
                     UmeAdMobController.preloadRewardedAd(context, data.config)
-                    UmeAdMobController.preloadInterstitial(context, data.config, data.subscription.planTier)
+                    UmeAdMobController.preloadInterstitial(context, data.config, effectiveTier)
                     UmeBillingService.updateConfigAndRefresh(context, data.config)
-                    if (UmeBillingService.isPlayReady.value && data.subscription.planTier == UmePlanTier.FREE) {
+                    if (UmeBillingService.isPlayReady.value && effectiveTier == UmePlanTier.FREE) {
                         UmeBillingService.restoreAndSyncPurchases(silent = true)
                     }
 

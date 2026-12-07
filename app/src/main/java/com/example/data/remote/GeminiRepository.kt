@@ -250,10 +250,22 @@ object GeminiRepository {
         )
     }
 
+    internal fun resolveAiEndpoint(
+        cloudRunPath: String,
+        legacyFunctionName: String
+    ): String {
+        val cloudRunBase = GeminiWebhookClient.getConfiguredBaseUrl()
+        return if (cloudRunBase.isNotEmpty()) {
+            "$cloudRunBase$cloudRunPath"
+        } else {
+            "${UmeBackendRepository.resolveFunctionsBaseUrl()}/$legacyFunctionName"
+        }
+    }
+
     /**
      * Generates a complete Social Copy & Hooks package via the server-side Gemini backend
-     * (`cgGenerateContentPackage`). Keeps all Gemini API keys strictly on the backend and enforces
-     * atomic credit checks + deduction only upon valid AI output.
+     * (Cloud Run `/api/ai/content-package` when configured, or `cgGenerateContentPackage`).
+     * Keeps all Gemini API keys strictly on the backend and enforces atomic credit checks.
      */
     suspend fun generateSocialContentPackage(
         topicOrUrl: String,
@@ -270,7 +282,7 @@ object GeminiRepository {
                 retryable = false
             )
 
-        val endpointUrl = "${UmeBackendRepository.resolveFunctionsBaseUrl()}/cgGenerateContentPackage"
+        val endpointUrl = resolveAiEndpoint("/api/ai/content-package", "cgGenerateContentPackage")
         val payloadJson = buildSocialContentPayload(
             topicOrUrl = topicOrUrl,
             platform = platform,
@@ -378,11 +390,16 @@ object GeminiRepository {
 
     private suspend fun executeAuthenticatedBackendPost(
         functionName: String,
-        payloadJson: String
+        payloadJson: String,
+        cloudRunPath: String? = null
     ): Triple<Int, String?, String> = withContext(Dispatchers.IO) {
         val initialToken = getFirebaseIdToken(forceRefresh = false)
             ?: throw IllegalStateException("Please sign in with your account first.")
-        val endpointUrl = "${UmeBackendRepository.resolveFunctionsBaseUrl()}/$functionName"
+        val endpointUrl = if (!cloudRunPath.isNullOrBlank()) {
+            resolveAiEndpoint(cloudRunPath, functionName)
+        } else {
+            "${UmeBackendRepository.resolveFunctionsBaseUrl()}/$functionName"
+        }
 
         fun runCall(token: String): Triple<Int, String?, String> {
             val request = Request.Builder()
@@ -580,7 +597,11 @@ object GeminiRepository {
             put("tone", brandKit?.voiceTone?.ifBlank { "Viral" } ?: "Viral")
             put("durationSeconds", durationSeconds.coerceIn(5, 1800))
         }.toString()
-        val (code, contentType, body) = executeAuthenticatedBackendPost("cgGenerateVideoScript", payload)
+        val (code, contentType, body) = executeAuthenticatedBackendPost(
+            functionName = "cgGenerateVideoScript",
+            payloadJson = payload,
+            cloudRunPath = "/api/ai/video-script"
+        )
         parseVideoScriptEnvelope(code, contentType, body, platform)
     }
 
@@ -607,7 +628,11 @@ object GeminiRepository {
             put("voiceoverVoice", voiceoverVoice.trim())
             put("musicTrack", musicTrack.trim())
         }.toString()
-        val (code, contentType, body) = executeAuthenticatedBackendPost("cgGenerateVideoPromptPlan", payload)
+        val (code, contentType, body) = executeAuthenticatedBackendPost(
+            functionName = "cgGenerateVideoPromptPlan",
+            payloadJson = payload,
+            cloudRunPath = "/api/ai/video-generator"
+        )
         parseVideoPromptPlanEnvelope(
             statusCode = code,
             contentTypeHeader = contentType,
@@ -635,7 +660,11 @@ object GeminiRepository {
             put("prompt", userMsg.trim())
             put("systemContext", sysContext)
         }.toString()
-        val (code, contentType, body) = executeAuthenticatedBackendPost("cgAiAssistantChat", payload)
+        val (code, contentType, body) = executeAuthenticatedBackendPost(
+            functionName = "cgAiAssistantChat",
+            payloadJson = payload,
+            cloudRunPath = "/api/ai/assistant"
+        )
         parseAssistantChatEnvelope(code, contentType, body)
     }
 }

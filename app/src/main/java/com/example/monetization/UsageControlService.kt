@@ -12,8 +12,11 @@ object UsageControlService {
 
     fun dailyLimitForTier(tier: UmePlanTier, config: UmeMonetizationConfig): Int {
         return when (tier) {
+            UmePlanTier.PREMIUM -> config.premiumDailyAiLimit
             UmePlanTier.BUSINESS -> config.businessDailyAiLimit
+            UmePlanTier.STANDARD -> config.standardDailyAiLimit
             UmePlanTier.PRO -> config.proDailyAiLimit
+            UmePlanTier.BASIC -> config.basicDailyAiLimit
             UmePlanTier.FREE -> config.freeDailyAiLimit
         }
     }

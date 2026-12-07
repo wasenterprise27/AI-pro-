@@ -74,7 +74,10 @@ data class VideoStudioCapabilitiesPayload(
     val planTier: UmePlanTier = UmePlanTier.FREE,
     val dailyVideosUsed: Int = 0,
     val dailyVideosLimit: Int = 2,
-    val isAdmin: Boolean = false
+    val isAdmin: Boolean = false,
+    val videoGeneratorUnlocked: Boolean = false,
+    val videoDirectorUnlocked: Boolean = false,
+    val priorityProcessing: Boolean = false
 )
 
 data class StoryboardScene(
@@ -141,7 +144,8 @@ data class VideoJob(
     val errorMessage: String,
     val createdAtMs: Long,
     val updatedAtMs: Long,
-    val completedAtMs: Long
+    val completedAtMs: Long,
+    val priorityProcessing: Boolean = false
 ) {
     val isActive: Boolean get() = status == "QUEUED" || status == "PROCESSING"
     val isCompleted: Boolean get() = status == "COMPLETED"
@@ -474,7 +478,10 @@ object VideoStudioJsonParser {
             planTier = UmePlanTier.fromString(d.optString("planTier")),
             dailyVideosUsed = d.optInt("dailyVideosUsed", 0),
             dailyVideosLimit = d.optInt("dailyVideosLimit", 2),
-            isAdmin = d.optBoolean("isAdmin", false)
+            isAdmin = d.optBoolean("isAdmin", false),
+            videoGeneratorUnlocked = d.optBoolean("videoGeneratorUnlocked", false),
+            videoDirectorUnlocked = d.optBoolean("videoDirectorUnlocked", false),
+            priorityProcessing = d.optBoolean("priorityProcessing", false)
         )
     }
 
@@ -551,7 +558,8 @@ object VideoStudioJsonParser {
             errorMessage = o.optString("errorMessage"),
             createdAtMs = o.optLong("createdAtMs", 0L),
             updatedAtMs = o.optLong("updatedAtMs", 0L),
-            completedAtMs = o.optLong("completedAtMs", 0L)
+            completedAtMs = o.optLong("completedAtMs", 0L),
+            priorityProcessing = o.optBoolean("priorityProcessing", false)
         )
     }
 

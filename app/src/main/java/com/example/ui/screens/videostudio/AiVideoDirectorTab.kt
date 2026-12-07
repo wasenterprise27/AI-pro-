@@ -36,8 +36,12 @@ fun AiVideoDirectorTab(
     ) -> Unit,
     onSelectStoryboard: (VideoStoryboard) -> Unit,
     onSaveEdits: (VideoStoryboard) -> Unit,
-    onApproveAndSend: (String) -> Unit
+    onApproveAndSend: (String) -> Unit,
+    onOpenSubscriptionPlans: () -> Unit = {}
 ) {
+    val isDirectorUnlocked = capabilities.videoDirectorUnlocked ||
+        capabilities.planTier.supportsVideoDirector ||
+        capabilities.isAdmin
     var selectedWorkflow by remember { mutableStateOf(VideoWorkflow.ADVERTISEMENT_TO_VIDEO) }
     var ideaOrScript by remember { mutableStateOf("") }
     var productDetails by remember { mutableStateOf("") }
@@ -75,6 +79,70 @@ fun AiVideoDirectorTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
+        if (!isDirectorUnlocked) {
+            item {
+                VideoStudioCard(borderColor = EmeraldSuccess.copy(alpha = 0.6f)) {
+                    Column(
+                        modifier = Modifier.testTag("video_director_upgrade_gate_card"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "AI Video Director Locked — Premium (\$10/mo USD)",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                color = RoyalBlueDeep
+                            )
+                        }
+                        Text(
+                            text = "Full AI Video Director scene planning, screenplay continuity, and priority processing unlock exclusively on the Premium Plan (\$10/month USD).",
+                            fontSize = 12.sp,
+                            color = TextSecondaryLight
+                        )
+                        Button(
+                            onClick = onOpenSubscriptionPlans,
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("video_director_upgrade_btn")
+                        ) {
+                            Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Upgrade to Premium (\$10/mo USD)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        } else if (capabilities.priorityProcessing) {
+            item {
+                Surface(
+                    color = EmeraldSuccess.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.Bolt, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Priority Director Queue Active",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldSuccess
+                        )
+                    }
+                }
+            }
+        }
+
         if (!capabilities.directorConfigured) {
             item {
                 ProviderUnconfiguredNotice(
@@ -186,7 +254,7 @@ fun AiVideoDirectorTab(
                             aspectRatio
                         )
                     },
-                    enabled = !isBusy && capabilities.directorConfigured && ideaOrScript.trim().length >= 4,
+                    enabled = isDirectorUnlocked && !isBusy && capabilities.directorConfigured && ideaOrScript.trim().length >= 4,
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue, contentColor = Color.White),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier

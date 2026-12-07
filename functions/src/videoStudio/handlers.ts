@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import {
   assertAdminAccess,
+  getEffectiveTierAndExpiry,
   getPeriodKeys,
   isAuthorizedAdmin,
   requireAuth,
@@ -8,6 +9,7 @@ import {
 import { UmeStore } from '../monetization/store';
 import {
   MonetizationConfig,
+  normalizePlanTierRank,
   PlanTier,
   UmeAuthContext,
   UmeServiceError,
@@ -82,10 +84,13 @@ export function assertPromptSafe(promptText: string): void {
 
 export function getVideoDailyLimitForTier(config: MonetizationConfig, tier: PlanTier): number {
   switch (tier) {
+    case 'PREMIUM':
     case 'BUSINESS':
       return config.videoStudioCosts.businessDailyVideoLimit;
+    case 'STANDARD':
     case 'PRO':
       return config.videoStudioCosts.proDailyVideoLimit;
+    case 'BASIC':
     default:
       return config.videoStudioCosts.freeDailyVideoLimit;
   }
@@ -176,6 +181,9 @@ export class VideoStudioService {
     planTier: PlanTier;
     dailyVideosUsed: number;
     dailyVideosLimit: number;
+    videoGeneratorUnlocked: boolean;
+    videoDirectorUnlocked: boolean;
+    priorityProcessing: boolean;
     isAdmin: boolean;
   }> {
     const auth = requireAuth(authInput);
@@ -185,7 +193,7 @@ export class VideoStudioService {
     const [
       config,
       wallet,
-      sub,
+      rawSub,
       storedConfigs,
       dailyVideosUsed,
       isAdmin,
@@ -207,6 +215,11 @@ export class VideoStudioService {
       this.vsStore.getProviderConfig('google_cloud_tts'),
       this.vsStore.getProviderSecret('google_cloud_tts'),
     ]);
+
+    const sub = getEffectiveTierAndExpiry(rawSub, nowMs);
+    if (sub.status !== rawSub.status || sub.planTier !== rawSub.planTier) {
+      await this.umeStore.saveSubscription(sub);
+    }
 
     const configMap = new Map<string, ProviderConfigRecord>();
     for (const c of storedConfigs) {
@@ -238,6 +251,7 @@ export class VideoStudioService {
       ? []
       : ['Server GEMINI_API_KEY is not configured in environment or Admin Provider Secrets.'];
 
+    const rank = normalizePlanTierRank(sub.planTier);
     return {
       providers,
       ttsProvider,
@@ -248,6 +262,9 @@ export class VideoStudioService {
       planTier: sub.planTier,
       dailyVideosUsed,
       dailyVideosLimit: getVideoDailyLimitForTier(config, sub.planTier),
+      videoGeneratorUnlocked: rank >= 2,
+      videoDirectorUnlocked: rank >= 3,
+      priorityProcessing: rank >= 3,
       isAdmin,
     };
   }
@@ -266,13 +283,25 @@ export class VideoStudioService {
 
     const nowMs = Date.now();
     const { dateKey } = getPeriodKeys(nowMs);
-    const [config, sub, directorCfg, directorSecret, veoSecret] = await Promise.all([
+    const [config, rawSub, directorCfg, directorSecret, veoSecret] = await Promise.all([
       this.umeStore.getConfig(),
       this.umeStore.getOrCreateSubscription(auth.uid),
       this.vsStore.getProviderConfig('gemini_director'),
       this.vsStore.getProviderSecret('gemini_director'),
       this.vsStore.getProviderSecret('google_veo_gemini'),
     ]);
+
+    const sub = getEffectiveTierAndExpiry(rawSub, nowMs);
+    if (sub.status !== rawSub.status || sub.planTier !== rawSub.planTier) {
+      await this.umeStore.saveSubscription(sub);
+    }
+    if (normalizePlanTierRank(sub.planTier) < 3) {
+      throw new UmeServiceError(
+        403,
+        'SUBSCRIPTION_UPGRADE_REQUIRED',
+        'Premium ($10/month) subscription is required to access AI Video Director.'
+      );
+    }
 
     const creditCost = config.videoStudioCosts.storyboardDirectorCredits;
     const storyboardId = `sb_${crypto.randomUUID()}`;
@@ -484,12 +513,25 @@ export class VideoStudioService {
     if (!adapter) {
       throw new UmeServiceError(400, 'UNKNOWN_PROVIDER', `Unknown video provider '${input.providerId}'.`);
     }
-    const [providerCfg, providerSecret, config, sub] = await Promise.all([
+    const [providerCfg, providerSecret, config, rawSub] = await Promise.all([
       this.vsStore.getProviderConfig(input.providerId),
       this.vsStore.getProviderSecret(input.providerId),
       this.umeStore.getConfig(),
       this.umeStore.getOrCreateSubscription(auth.uid),
     ]);
+    const nowMs = Date.now();
+    const sub = getEffectiveTierAndExpiry(rawSub, nowMs);
+    if (sub.status !== rawSub.status || sub.planTier !== rawSub.planTier) {
+      await this.umeStore.saveSubscription(sub);
+    }
+    if (normalizePlanTierRank(sub.planTier) < 2) {
+      throw new UmeServiceError(
+        403,
+        'SUBSCRIPTION_UPGRADE_REQUIRED',
+        'Standard ($5/month) or Premium ($10/month) subscription is required to generate AI videos.'
+      );
+    }
+
     const capability = adapter.buildCapability(providerCfg, providerSecret);
     if (!capability.enabled) {
       throw new UmeServiceError(403, 'PROVIDER_DISABLED', `${capability.displayName} is disabled by administrator.`);
@@ -531,11 +573,11 @@ export class VideoStudioService {
     }
 
     // 6. Atomically reserve UME credits BEFORE provider job submission
-    const nowMs = Date.now();
     const { dateKey } = getPeriodKeys(nowMs);
     const jobId = `vjob_${crypto.randomUUID()}`;
     const creditCost = getWorkflowCreditCost(config, input.workflow);
     const dailyVideoLimit = getVideoDailyLimitForTier(config, sub.planTier);
+    const isPriority = normalizePlanTierRank(sub.planTier) >= 3;
 
     const reservationRes = await this.umeStore.reserveCreditsForJob({
       userId: auth.uid,
@@ -607,6 +649,7 @@ export class VideoStudioService {
         creditCost,
         reservationId: reservationRes.reservation.reservationId,
         creditStatus: creditCost === 0 ? 'SETTLED' : 'RESERVED',
+        priorityProcessing: isPriority,
         providerAssetUri: '',
         outputVideoUrl: '',
         thumbnailUrl: '',
@@ -981,12 +1024,13 @@ export class VideoStudioService {
 
     const nowMs = Date.now();
     const { dateKey } = getPeriodKeys(nowMs);
-    const [config, sub, ttsCfg, ttsSecret] = await Promise.all([
+    const [config, rawSub, ttsCfg, ttsSecret] = await Promise.all([
       this.umeStore.getConfig(),
       this.umeStore.getOrCreateSubscription(auth.uid),
       this.vsStore.getProviderConfig('google_cloud_tts'),
       this.vsStore.getProviderSecret('google_cloud_tts'),
     ]);
+    const sub = getEffectiveTierAndExpiry(rawSub, nowMs);
 
     const creditCost = config.videoStudioCosts.voiceoverSynthesisCredits;
     const idemKey = input.idempotencyKey ?? `tts_${crypto.randomUUID()}`;
@@ -1174,10 +1218,11 @@ export class VideoStudioService {
 
     const nowMs = Date.now();
     const { dateKey } = getPeriodKeys(nowMs);
-    const [config, sub] = await Promise.all([
+    const [config, rawSub] = await Promise.all([
       this.umeStore.getConfig(),
       this.umeStore.getOrCreateSubscription(auth.uid),
     ]);
+    const sub = getEffectiveTierAndExpiry(rawSub, nowMs);
     const exportCost = config.videoStudioCosts.projectExportCredits;
     if (exportCost > 0) {
       const idemKey = parsed.data.idempotencyKey ?? `exp_${crypto.randomUUID()}`;
