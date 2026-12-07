@@ -621,4 +621,186 @@ test('syncSubscriptionStatus and Play RTDN webhook handle payment holds, cancell
   assert.equal(postRefundState.purchases[0].verificationStatus, 'REFUNDED_REVOKED');
 });
 
+test('Canonical endpoints creditReward, getWalletBalance, getTransactionHistory, purchaseCredits, verifyGooglePlayPurchase enforce strict server verification', async () => {
+  const store = new InMemoryUmeStore();
+  // 1. Missing Play API credentials must strictly block granting credits or subscriptions (503 PLAY_API_VERIFICATION_REQUIRED)
+  const unconfiguredPlaySvc = new UmeMonetizationService(store, async () => ({
+    verifiedWithPlayApi: false,
+    valid: false,
+    reason: 'ANDROID_PUBLISHER_SERVICE_ACCOUNT_JSON is not configured on this server.',
+  }));
+
+  await assert.rejects(
+    () =>
+      unconfiguredPlaySvc.purchaseCredits(USER_AUTH, {
+        productId: 'credits_100_pack',
+        purchaseToken: 'play_unverified_pack_token_1',
+        packageName: 'com.aistudio.contentgenai.vyrkzp',
+        reportedAmountUsd: 4.99,
+      }),
+    (err: unknown) =>
+      err instanceof UmeServiceError &&
+      err.statusCode === 503 &&
+      err.code === 'PLAY_API_VERIFICATION_REQUIRED'
+  );
+
+  // Confirm wallet remained at starter balance (10)
+  const balanceBefore = await unconfiguredPlaySvc.getWalletBalance(USER_AUTH);
+  assert.equal(balanceBefore.wallet.availableCredits, 10);
+  assert.equal(balanceBefore.wallet.purchasedCredits, 0);
+
+  // 2. Verified Play API allows purchaseCredits for credit pack SKUs and rejects subscription SKUs
+  const svc = new UmeMonetizationService(store, async (req) => ({
+    verifiedWithPlayApi: true,
+    valid: true,
+    reason: 'Verified via Google Play Developer API',
+    orderId: `GPA.${req.productId}`,
+    verifiedAmountUsd: req.productId === 'credits_100_pack' ? 4.99 : 3.0,
+    currencyCode: 'USD',
+    subscriptionStatus: req.productType === 'SUBS' ? 'ACTIVE' : undefined,
+    autoRenewing: req.productType === 'SUBS',
+    expiryTimeMs: Date.now() + 30 * 86400_000,
+  }));
+
+  await assert.rejects(
+    () =>
+      svc.purchaseCredits(USER_AUTH, {
+        productId: 'basic_monthly_usd_3',
+        purchaseToken: 'play_wrong_sku_for_credits_1',
+        packageName: 'com.aistudio.contentgenai.vyrkzp',
+        reportedAmountUsd: 3.0,
+      }),
+    (err: unknown) => err instanceof UmeServiceError && err.code === 'INVALID_CREDIT_PRODUCT'
+  );
+
+  const creditPurchase = await svc.purchaseCredits(USER_AUTH, {
+    productId: 'credits_100_pack',
+    purchaseToken: 'play_credits_pack_verified_1234',
+    packageName: 'com.aistudio.contentgenai.vyrkzp',
+    reportedAmountUsd: 4.99,
+  });
+  assert.equal(creditPurchase.wallet.purchasedCredits, 100);
+  assert.equal(creditPurchase.wallet.availableCredits, 110);
+
+  // 3. verifyGooglePlayPurchase verifies subscriptions cleanly
+  const subPurchase = await svc.verifyGooglePlayPurchase(USER_AUTH, {
+    productId: 'basic_monthly_usd_3',
+    productType: 'SUBS',
+    billingCycle: 'MONTHLY',
+    purchaseToken: 'play_basic_sub_verified_5678',
+    packageName: 'com.aistudio.contentgenai.vyrkzp',
+    reportedAmountUsd: 3.0,
+  });
+  assert.equal(subPurchase.subscription.planTier, 'BASIC');
+  assert.equal(subPurchase.wallet.availableCredits, 210); // 110 + 100 basic grant
+
+  // 4. issueRewardNonce + creditReward grants +5 credits once and blocks replay
+  const nonceRes = await svc.issueRewardNonce(USER_AUTH, {
+    adUnitId: 'ca-app-pub-3940256099942544/5224354917',
+  });
+  const rewardRes = await svc.creditReward(USER_AUTH, {
+    nonce: nonceRes.nonce,
+    adPlaybackCompleted: true,
+    estimatedRevenueUsd: 0.015,
+  });
+  assert.equal(rewardRes.wallet.rewardCredits, 15);
+  assert.equal(rewardRes.wallet.availableCredits, 215);
+
+  await assert.rejects(
+    () =>
+      svc.creditReward(USER_AUTH, {
+        nonce: nonceRes.nonce,
+        adPlaybackCompleted: true,
+      }),
+    (err: unknown) => err instanceof UmeServiceError && err.code === 'DUPLICATE_REWARD'
+  );
+
+  // 5. Consume usage & verify getWalletBalance + filtered getTransactionHistory
+  await svc.checkAndConsumeAiUsage(USER_AUTH, {
+    featureType: 'content_generator',
+    creditCost: 2,
+  });
+  const finalBalance = await svc.getWalletBalance(USER_AUTH);
+  assert.equal(finalBalance.wallet.availableCredits, 213);
+
+  const rewardHistory = await svc.getTransactionHistory(USER_AUTH, { filter: 'REWARD', limit: 20 });
+  assert.equal(rewardHistory.transactions.length, 1);
+  assert.equal(rewardHistory.transactions[0].type, 'REWARD_CREDIT');
+
+  const purchaseHistory = await svc.getTransactionHistory(USER_AUTH, { filter: 'PURCHASE', limit: 20 });
+  assert.equal(purchaseHistory.transactions.length, 2);
+
+  const usageHistory = await svc.getTransactionHistory(USER_AUTH, { filter: 'USAGE', limit: 20 });
+  assert.equal(usageHistory.transactions.length, 1);
+  assert.equal(usageHistory.transactions[0].type, 'USAGE_DEBIT');
+
+  // 6. Expired nonce (>10 minutes) must be rejected
+  const staleNonce = 'stale_nonce_1234567890';
+  await store.createRewardNonce({
+    rewardId: 'rew_stale_001',
+    userId: USER_AUTH.uid,
+    nonce: staleNonce,
+    ssvTransactionId: '',
+    adUnitId: 'ca-app-pub-3940256099942544/5224354917',
+    rewardAmount: 5,
+    status: 'PENDING',
+    verificationMethod: 'PENDING',
+    createdAtMs: Date.now() - 11 * 60 * 1000,
+    verifiedAtMs: 0,
+  });
+  await assert.rejects(
+    () =>
+      svc.verifyAndCreditRewardedAd(USER_AUTH, {
+        nonce: staleNonce,
+        adUnitId: 'ca-app-pub-3940256099942544/5224354917',
+        adPlaybackCompleted: true,
+      }),
+    (err: unknown) => err instanceof UmeServiceError && err.code === 'NONCE_EXPIRED'
+  );
+});
+
+test('Standalone AdMob SSV callback credits atomically, respects daily cap, and prevents replay', async () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+  });
+  const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+
+  const store = new InMemoryUmeStore();
+  const svc = new UmeMonetizationService(store, undefined, async (id) =>
+    id === '101' ? pubPem : undefined
+  );
+
+  const signQuery = (unsigned: string) => {
+    const signer = crypto.createSign('SHA256');
+    signer.update(Buffer.from(unsigned, 'utf8'));
+    signer.end();
+    const sig = signer
+      .sign(privateKey)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+    return `${unsigned}&signature=${sig}&key_id=101`;
+  };
+
+  const q1 = signQuery(
+    `ad_network=5450213213286189855&ad_unit=1234567890&reward_amount=5&reward_item=Credits&timestamp=${Date.now()}&transaction_id=ssv_standalone_001&user_id=${USER_AUTH.uid}`
+  );
+
+  const first = await svc.handleAdMobSsvCallback(q1);
+  assert.equal(first.verified, true);
+
+  const balanceAfterFirst = await svc.getWalletBalance(USER_AUTH);
+  assert.equal(balanceAfterFirst.wallet.availableCredits, 15);
+
+  // Replay exact SSV callback -> idempotent, no extra credit
+  const second = await svc.handleAdMobSsvCallback(q1);
+  assert.equal(second.verified, true);
+  assert.match(second.message, /Duplicate/);
+
+  const balanceAfterSecond = await svc.getWalletBalance(USER_AUTH);
+  assert.equal(balanceAfterSecond.wallet.availableCredits, 15);
+});
+
+
 

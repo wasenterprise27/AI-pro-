@@ -206,16 +206,60 @@ export const umeGetUserState = makeAuthenticatedPostEndpoint('umeGetUserState', 
   svc.getUserState(auth), 60
 );
 
-export const umeIssueRewardNonce = makeAuthenticatedPostEndpoint('umeIssueRewardNonce', (svc, auth, body) =>
+export const getWalletBalance = makeAuthenticatedPostEndpoint('getWalletBalance', (svc, auth) =>
+  svc.getWalletBalance(auth), 60
+);
+
+export const umeGetWalletBalance = makeAuthenticatedPostEndpoint('getWalletBalance', (svc, auth) =>
+  svc.getWalletBalance(auth), 60
+);
+
+export const getTransactionHistory = makeAuthenticatedPostEndpoint('getTransactionHistory', (svc, auth, body) =>
+  svc.getTransactionHistory(auth, body), 60
+);
+
+export const umeGetTransactionHistory = makeAuthenticatedPostEndpoint('getTransactionHistory', (svc, auth, body) =>
+  svc.getTransactionHistory(auth, body), 60
+);
+
+export const issueRewardNonce = makeAuthenticatedPostEndpoint('issueRewardNonce', (svc, auth, body) =>
   svc.issueRewardNonce(auth, body), 15
 );
 
-export const umeVerifyRewardedAd = makeAuthenticatedPostEndpoint('umeVerifyRewardedAd', (svc, auth, body) =>
+export const umeIssueRewardNonce = makeAuthenticatedPostEndpoint('issueRewardNonce', (svc, auth, body) =>
+  svc.issueRewardNonce(auth, body), 15
+);
+
+export const verifyRewardedAd = makeAuthenticatedPostEndpoint('verifyRewardedAd', (svc, auth, body) =>
   svc.verifyAndCreditRewardedAd(auth, body), 15
 );
 
-export const umeVerifyPlayPurchase = makeAuthenticatedPostEndpoint('umeVerifyPlayPurchase', (svc, auth, body) =>
-  svc.verifyAndRecordPlayPurchase(auth, body), 15
+export const umeVerifyRewardedAd = makeAuthenticatedPostEndpoint('verifyRewardedAd', (svc, auth, body) =>
+  svc.verifyAndCreditRewardedAd(auth, body), 15
+);
+
+export const creditReward = makeAuthenticatedPostEndpoint('creditReward', (svc, auth, body) =>
+  svc.creditReward(auth, body), 15
+);
+
+export const umeCreditReward = makeAuthenticatedPostEndpoint('creditReward', (svc, auth, body) =>
+  svc.creditReward(auth, body), 15
+);
+
+export const purchaseCredits = makeAuthenticatedPostEndpoint('purchaseCredits', (svc, auth, body) =>
+  svc.purchaseCredits(auth, body), 15
+);
+
+export const umePurchaseCredits = makeAuthenticatedPostEndpoint('purchaseCredits', (svc, auth, body) =>
+  svc.purchaseCredits(auth, body), 15
+);
+
+export const verifyGooglePlayPurchase = makeAuthenticatedPostEndpoint('verifyGooglePlayPurchase', (svc, auth, body) =>
+  svc.verifyGooglePlayPurchase(auth, body), 15
+);
+
+export const umeVerifyPlayPurchase = makeAuthenticatedPostEndpoint('verifyGooglePlayPurchase', (svc, auth, body) =>
+  svc.verifyGooglePlayPurchase(auth, body), 15
 );
 
 export const umeSyncSubscriptionStatus = makeAuthenticatedPostEndpoint('umeSyncSubscriptionStatus', (svc, auth) =>

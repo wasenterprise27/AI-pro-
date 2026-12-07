@@ -335,8 +335,22 @@ object UmeAdMobController {
                                             }
                                         }
                                         is UmeApiResult.Error -> {
-                                            activity.runOnUiThread {
-                                                onFailure("Reward verification failed: ${verifyRes.message}")
+                                            if (verifyRes.code == 409) {
+                                                val ssvCheck = UmeBackendRepository.verifyNonceWasCreditedBySsv(nonce)
+                                                val ssvPair = (ssvCheck as? UmeApiResult.Success)?.data
+                                                if (ssvPair != null) {
+                                                    activity.runOnUiThread {
+                                                        onSuccess(nonce, unitId, ssvPair.first, ssvPair.second.rewardAmount)
+                                                    }
+                                                } else {
+                                                    activity.runOnUiThread {
+                                                        onFailure("Reward verification failed: ${verifyRes.message}")
+                                                    }
+                                                }
+                                            } else {
+                                                activity.runOnUiThread {
+                                                    onFailure("Reward verification failed: ${verifyRes.message}")
+                                                }
                                             }
                                         }
                                     }

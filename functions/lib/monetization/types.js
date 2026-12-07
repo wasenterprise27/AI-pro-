@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AdminAdjustUserSchema = exports.UpdateMonetizationConfigSchema = exports.AdminRecordAffiliateCommissionSchema = exports.TrackAffiliateClickSchema = exports.CreateAffiliateCampaignSchema = exports.CheckAndConsumeUsageSchema = exports.RecordAdEventSchema = exports.VerifyPlayPurchaseSchema = exports.VerifyRewardedAdSchema = exports.IssueRewardNonceSchema = exports.DefaultMonetizationConfig = exports.DefaultVideoStudioCosts = exports.UmeServiceError = void 0;
+exports.AdminAdjustUserSchema = exports.UpdateMonetizationConfigSchema = exports.AdminRecordAffiliateCommissionSchema = exports.TrackAffiliateClickSchema = exports.CreateAffiliateCampaignSchema = exports.CheckAndConsumeUsageSchema = exports.RecordAdEventSchema = exports.PurchaseCreditsSchema = exports.VerifyPlayPurchaseSchema = exports.GetTransactionHistorySchema = exports.CreditRewardSchema = exports.VerifyRewardedAdSchema = exports.IssueRewardNonceSchema = exports.DefaultMonetizationConfig = exports.DefaultVideoStudioCosts = exports.UmeServiceError = void 0;
 exports.normalizePlanTierRank = normalizePlanTierRank;
 exports.getUsdMonthlyPriceForTier = getUsdMonthlyPriceForTier;
 const zod_1 = require("zod");
@@ -110,10 +110,29 @@ exports.VerifyRewardedAdSchema = zod_1.z.object({
     ssvTransactionId: zod_1.z.string().max(128).optional(),
     estimatedRevenueUsd: zod_1.z.number().min(0).max(5).optional().default(0),
 });
+exports.CreditRewardSchema = zod_1.z.object({
+    nonce: zod_1.z.string().min(12).max(128),
+    adUnitId: zod_1.z.string().min(3).max(120).optional(),
+    adPlaybackCompleted: zod_1.z.boolean().optional().default(true),
+    ssvTransactionId: zod_1.z.string().max(128).optional(),
+    estimatedRevenueUsd: zod_1.z.number().min(0).max(5).optional().default(0),
+});
+exports.GetTransactionHistorySchema = zod_1.z.object({
+    filter: zod_1.z.enum(['ALL', 'REWARD', 'PURCHASE', 'USAGE']).optional().default('ALL'),
+    limit: zod_1.z.number().int().min(1).max(100).optional().default(50),
+});
 exports.VerifyPlayPurchaseSchema = zod_1.z.object({
     productId: zod_1.z.string().min(2).max(128),
     productType: zod_1.z.enum(['INAPP', 'SUBS']),
     billingCycle: zod_1.z.enum(['NONE', 'MONTHLY', 'ANNUAL', 'LIFETIME']).optional().default('NONE'),
+    purchaseToken: zod_1.z.string().min(8).max(512),
+    orderId: zod_1.z.string().max(128).optional().default(''),
+    packageName: zod_1.z.string().min(3).max(128),
+    reportedAmountUsd: zod_1.z.number().min(0).max(10_000_000).optional().default(0),
+    currencyCode: zod_1.z.string().min(3).max(8).optional().default('USD'),
+});
+exports.PurchaseCreditsSchema = zod_1.z.object({
+    productId: zod_1.z.string().min(2).max(128),
     purchaseToken: zod_1.z.string().min(8).max(512),
     orderId: zod_1.z.string().max(128).optional().default(''),
     packageName: zod_1.z.string().min(3).max(128),

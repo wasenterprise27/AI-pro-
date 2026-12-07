@@ -656,7 +656,7 @@ private fun UsdSubscriptionPlanCard(
 private fun PurchaseHistoryCard(tx: UmePurchaseTransaction) {
     val formattedAmt = String.format(Locale.US, "\$%.2f %s", tx.amountUsd, tx.currencyCode)
     val statusColor = when (tx.verificationStatus.uppercase()) {
-        "VERIFIED", "GRANTED" -> EmeraldSuccess
+        "VERIFIED", "VERIFIED_PLAY_API", "GRANTED" -> EmeraldSuccess
         "PENDING", "PENDING_PLAY_API_CREDENTIALS" -> AmberWarning
         else -> RoseError
     }

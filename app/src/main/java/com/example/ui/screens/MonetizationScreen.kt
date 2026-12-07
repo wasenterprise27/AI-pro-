@@ -74,6 +74,7 @@ fun MonetizationScreen(
             when (event) {
                 is BillingPurchaseEvent.Success -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
+                    umeViewModel?.refreshAll(context, preserveStatusMessage = true)
                 }
                 is BillingPurchaseEvent.Pending -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
@@ -86,6 +87,7 @@ fun MonetizationScreen(
                 }
                 is BillingPurchaseEvent.Restored -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
+                    umeViewModel?.refreshAll(context, preserveStatusMessage = true)
                 }
                 else -> Unit
             }

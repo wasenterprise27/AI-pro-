@@ -312,4 +312,123 @@ class UmeMonetizationTest {
         assertFalse(com.example.data.admob.AdMobInterstitialHelper.isFreeTierUser("Standard"))
         assertFalse(com.example.data.admob.AdMobInterstitialHelper.isFreeTierUser("Premium"))
     }
+
+    @Test
+    fun backendRepository_parsesWalletBalanceTransactionHistoryAndPlay503Error() {
+        val balanceJson = """
+            {
+              "ok": true,
+              "data": {
+                "wallet": {
+                  "userId": "user_abc",
+                  "availableCredits": 115,
+                  "rewardCredits": 15,
+                  "purchasedCredits": 100,
+                  "lifetimeEarnedCredits": 125,
+                  "lifetimeSpentCredits": 10,
+                  "updatedAtMs": 1700000000000
+                },
+                "subscription": {
+                  "userId": "user_abc",
+                  "planTier": "STANDARD",
+                  "billingCycle": "MONTHLY",
+                  "status": "ACTIVE"
+                },
+                "dailyUsage": { "used": 4, "limit": 250 },
+                "config": {
+                  "monetizationEnabled": true,
+                  "rewardedAdCreditAmount": 5,
+                  "dailyRewardedAdCap": 10
+                }
+              }
+            }
+        """.trimIndent()
+
+        val balEnv = UmeBackendRepository.parseBackendEnvelope(
+            statusCode = 200,
+            contentType = "application/json",
+            rawBody = balanceJson,
+            functionName = "getWalletBalance"
+        )
+        assertTrue(balEnv is UmeApiResult.Success)
+        val balPayload = UmeBackendRepository.parseWalletBalancePayload(
+            (balEnv as UmeApiResult.Success).data.getJSONObject("data")
+        )
+        assertEquals(115, balPayload.wallet.availableCredits)
+        assertEquals(15, balPayload.wallet.rewardCredits)
+        assertEquals(100, balPayload.wallet.purchasedCredits)
+        assertEquals(UmePlanTier.STANDARD, balPayload.subscription.planTier)
+        assertEquals(4, balPayload.dailyUsed)
+        assertEquals(250, balPayload.dailyLimit)
+
+        val historyJson = """
+            {
+              "ok": true,
+              "data": {
+                "wallet": {
+                  "userId": "user_abc",
+                  "availableCredits": 115,
+                  "rewardCredits": 15,
+                  "purchasedCredits": 100
+                },
+                "filter": "REWARD",
+                "transactions": [
+                  {
+                    "txId": "wtx_1",
+                    "userId": "user_abc",
+                    "type": "REWARD_CREDIT",
+                    "amountDelta": 5,
+                    "creditBucket": "REWARD",
+                    "balanceAfter": 15,
+                    "source": "admob_rewarded_video",
+                    "referenceId": "rew_1",
+                    "createdAtMs": 1700000000000
+                  }
+                ],
+                "rewards": [
+                  {
+                    "rewardId": "rew_1",
+                    "userId": "user_abc",
+                    "nonce": "nonce_ssv_001",
+                    "ssvTransactionId": "ssv_tx_001",
+                    "adUnitId": "ca-app-pub-3940256099942544/5224354917",
+                    "rewardAmount": 5,
+                    "status": "VERIFIED",
+                    "verificationMethod": "ADMOB_SSV_ECDSA",
+                    "createdAtMs": 1700000000000,
+                    "verifiedAtMs": 1700000001000
+                  }
+                ],
+                "purchases": []
+              }
+            }
+        """.trimIndent()
+
+        val histEnv = UmeBackendRepository.parseBackendEnvelope(
+            statusCode = 200,
+            contentType = "application/json",
+            rawBody = historyJson,
+            functionName = "getTransactionHistory"
+        )
+        assertTrue(histEnv is UmeApiResult.Success)
+        val histPayload = UmeBackendRepository.parseTransactionHistoryPayload(
+            (histEnv as UmeApiResult.Success).data.getJSONObject("data")
+        )
+        assertEquals("REWARD", histPayload.filter)
+        assertEquals(1, histPayload.transactions.size)
+        assertEquals("REWARD_CREDIT", histPayload.transactions[0].type)
+        assertEquals(1, histPayload.rewards.size)
+        assertEquals("nonce_ssv_001", histPayload.rewards[0].nonce)
+        assertEquals("ADMOB_SSV_ECDSA", histPayload.rewards[0].verificationMethod)
+
+        val play503 = UmeBackendRepository.parseBackendEnvelope(
+            statusCode = 503,
+            contentType = "application/json",
+            rawBody = """{"ok":false,"error":{"code":"PLAY_API_VERIFICATION_REQUIRED","message":"Google Play Developer API credentials (ANDROID_PUBLISHER_SERVICE_ACCOUNT_JSON) must be configured on Cloud Functions before purchased credits or plans can be granted."}}""",
+            functionName = "purchaseCredits"
+        )
+        assertTrue(play503 is UmeApiResult.Error)
+        assertEquals(503, (play503 as UmeApiResult.Error).code)
+        assertTrue(play503.message.contains("ANDROID_PUBLISHER_SERVICE_ACCOUNT_JSON"))
+    }
 }

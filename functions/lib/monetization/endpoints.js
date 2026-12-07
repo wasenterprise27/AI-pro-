@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.umePlayRtdnWebhook = exports.umeAdMobSsvCallback = exports.umeAdminAdjustUser = exports.umeUpdateMonetizationConfig = exports.umeGetAdminOverview = exports.umeGetRevenueDashboard = exports.umeAdminRecordAffiliateCommission = exports.umeListAffiliateCampaigns = exports.umeTrackAffiliateClick = exports.umeCreateAffiliateCampaign = exports.umeCheckAndConsumeAiUsage = exports.umeRecordAdEvent = exports.umeSyncSubscriptionStatus = exports.umeVerifyPlayPurchase = exports.umeVerifyRewardedAd = exports.umeIssueRewardNonce = exports.umeGetUserState = void 0;
+exports.umePlayRtdnWebhook = exports.umeAdMobSsvCallback = exports.umeAdminAdjustUser = exports.umeUpdateMonetizationConfig = exports.umeGetAdminOverview = exports.umeGetRevenueDashboard = exports.umeAdminRecordAffiliateCommission = exports.umeListAffiliateCampaigns = exports.umeTrackAffiliateClick = exports.umeCreateAffiliateCampaign = exports.umeCheckAndConsumeAiUsage = exports.umeRecordAdEvent = exports.umeSyncSubscriptionStatus = exports.umeVerifyPlayPurchase = exports.verifyGooglePlayPurchase = exports.umePurchaseCredits = exports.purchaseCredits = exports.umeCreditReward = exports.creditReward = exports.umeVerifyRewardedAd = exports.verifyRewardedAd = exports.umeIssueRewardNonce = exports.issueRewardNonce = exports.umeGetTransactionHistory = exports.getTransactionHistory = exports.umeGetWalletBalance = exports.getWalletBalance = exports.umeGetUserState = void 0;
 exports.parseRequestBody = parseRequestBody;
 exports.processAuthenticatedPost = processAuthenticatedPost;
 exports.processSsvCallback = processSsvCallback;
@@ -209,9 +209,20 @@ function makeAuthenticatedPostEndpoint(endpointName, handler, rateLimitPerMinute
     });
 }
 exports.umeGetUserState = makeAuthenticatedPostEndpoint('umeGetUserState', (svc, auth) => svc.getUserState(auth), 60);
-exports.umeIssueRewardNonce = makeAuthenticatedPostEndpoint('umeIssueRewardNonce', (svc, auth, body) => svc.issueRewardNonce(auth, body), 15);
-exports.umeVerifyRewardedAd = makeAuthenticatedPostEndpoint('umeVerifyRewardedAd', (svc, auth, body) => svc.verifyAndCreditRewardedAd(auth, body), 15);
-exports.umeVerifyPlayPurchase = makeAuthenticatedPostEndpoint('umeVerifyPlayPurchase', (svc, auth, body) => svc.verifyAndRecordPlayPurchase(auth, body), 15);
+exports.getWalletBalance = makeAuthenticatedPostEndpoint('getWalletBalance', (svc, auth) => svc.getWalletBalance(auth), 60);
+exports.umeGetWalletBalance = makeAuthenticatedPostEndpoint('getWalletBalance', (svc, auth) => svc.getWalletBalance(auth), 60);
+exports.getTransactionHistory = makeAuthenticatedPostEndpoint('getTransactionHistory', (svc, auth, body) => svc.getTransactionHistory(auth, body), 60);
+exports.umeGetTransactionHistory = makeAuthenticatedPostEndpoint('getTransactionHistory', (svc, auth, body) => svc.getTransactionHistory(auth, body), 60);
+exports.issueRewardNonce = makeAuthenticatedPostEndpoint('issueRewardNonce', (svc, auth, body) => svc.issueRewardNonce(auth, body), 15);
+exports.umeIssueRewardNonce = makeAuthenticatedPostEndpoint('issueRewardNonce', (svc, auth, body) => svc.issueRewardNonce(auth, body), 15);
+exports.verifyRewardedAd = makeAuthenticatedPostEndpoint('verifyRewardedAd', (svc, auth, body) => svc.verifyAndCreditRewardedAd(auth, body), 15);
+exports.umeVerifyRewardedAd = makeAuthenticatedPostEndpoint('verifyRewardedAd', (svc, auth, body) => svc.verifyAndCreditRewardedAd(auth, body), 15);
+exports.creditReward = makeAuthenticatedPostEndpoint('creditReward', (svc, auth, body) => svc.creditReward(auth, body), 15);
+exports.umeCreditReward = makeAuthenticatedPostEndpoint('creditReward', (svc, auth, body) => svc.creditReward(auth, body), 15);
+exports.purchaseCredits = makeAuthenticatedPostEndpoint('purchaseCredits', (svc, auth, body) => svc.purchaseCredits(auth, body), 15);
+exports.umePurchaseCredits = makeAuthenticatedPostEndpoint('purchaseCredits', (svc, auth, body) => svc.purchaseCredits(auth, body), 15);
+exports.verifyGooglePlayPurchase = makeAuthenticatedPostEndpoint('verifyGooglePlayPurchase', (svc, auth, body) => svc.verifyGooglePlayPurchase(auth, body), 15);
+exports.umeVerifyPlayPurchase = makeAuthenticatedPostEndpoint('verifyGooglePlayPurchase', (svc, auth, body) => svc.verifyGooglePlayPurchase(auth, body), 15);
 exports.umeSyncSubscriptionStatus = makeAuthenticatedPostEndpoint('umeSyncSubscriptionStatus', (svc, auth) => svc.syncSubscriptionStatus(auth), 30);
 exports.umeRecordAdEvent = makeAuthenticatedPostEndpoint('umeRecordAdEvent', (svc, auth, body) => svc.recordAdEvent(auth, body), 60);
 exports.umeCheckAndConsumeAiUsage = makeAuthenticatedPostEndpoint('umeCheckAndConsumeAiUsage', (svc, auth, body) => svc.checkAndConsumeAiUsage(auth, body), 60);

@@ -25,7 +25,8 @@ fun UmeWalletTab(
     rewards: List<UmeRewardTransaction>,
     config: UmeMonetizationConfig,
     onWatchRewardedAd: () -> Unit,
-    onGoToPlans: () -> Unit
+    onGoToPlans: () -> Unit,
+    onFilterSelected: ((String) -> Unit)? = null
 ) {
     var historyFilter by remember { mutableStateOf("ALL") } // ALL, REWARD, USAGE, PURCHASE
 
@@ -147,7 +148,10 @@ fun UmeWalletTab(
                 listOf("ALL" to "All", "REWARD" to "Rewards", "PURCHASE" to "Purchases", "USAGE" to "Usage").forEach { (key, label) ->
                     FilterChip(
                         selected = historyFilter == key,
-                        onClick = { historyFilter = key },
+                        onClick = {
+                            historyFilter = key
+                            onFilterSelected?.invoke(key)
+                        },
                         label = { Text(label, fontSize = 11.sp) },
                         modifier = Modifier.weight(1f)
                     )

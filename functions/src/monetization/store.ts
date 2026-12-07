@@ -100,6 +100,22 @@ export interface UmeStore {
     transaction: WalletTransaction;
   }>;
 
+  creditSsvRewardTransaction(params: {
+    userId: string;
+    adUnitId: string;
+    ssvTransactionId: string;
+    rewardAmount: number;
+    nowMs: number;
+    dailyCap: number;
+    startOfDayMs: number;
+    rewardId: string;
+    txId: string;
+  }): Promise<{
+    duplicate: boolean;
+    reward: RewardTransaction;
+    wallet: UserWallet;
+  }>;
+
   recordPlayPurchaseTransaction(params: {
     userId: string;
     tokenHash: string;
@@ -590,7 +606,7 @@ export class FirestoreUmeStore implements UmeStore {
       if (pending.status !== 'PENDING') {
         throw new UmeServiceError(409, 'DUPLICATE_REWARD', 'Reward nonce has already been processed.');
       }
-      if (params.nowMs - pending.createdAtMs > 15 * 60 * 1000) {
+      if (params.nowMs - pending.createdAtMs > 10 * 60 * 1000) {
         expiredRewardRef = pendingDoc.ref;
         expiredRewardData = { ...pending, status: 'REJECTED' };
         return null;
@@ -669,6 +685,92 @@ export class FirestoreUmeStore implements UmeStore {
     }
 
     return result;
+  }
+
+  async creditSsvRewardTransaction(params: {
+    userId: string;
+    adUnitId: string;
+    ssvTransactionId: string;
+    rewardAmount: number;
+    nowMs: number;
+    dailyCap: number;
+    startOfDayMs: number;
+    rewardId: string;
+    txId: string;
+  }): Promise<{
+    duplicate: boolean;
+    reward: RewardTransaction;
+    wallet: UserWallet;
+  }> {
+    return this.db.runTransaction(async (trx) => {
+      const ssvSnap = await trx.get(
+        this.db
+          .collection('reward_transactions')
+          .where('ssvTransactionId', '==', params.ssvTransactionId)
+          .limit(1)
+      );
+      const walletRef = this.db.collection('user_wallets').doc(params.userId);
+      const walletSnap = await trx.get(walletRef);
+      const wallet = walletSnap.exists
+        ? (walletSnap.data() as UserWallet)
+        : makeDefaultWallet(params.userId, params.nowMs);
+
+      if (!ssvSnap.empty) {
+        return {
+          duplicate: true,
+          reward: ssvSnap.docs[0].data() as RewardTransaction,
+          wallet,
+        };
+      }
+
+      const dailySnap = await trx.get(
+        this.db
+          .collection('reward_transactions')
+          .where('userId', '==', params.userId)
+          .where('status', '==', 'VERIFIED')
+          .where('verifiedAtMs', '>=', params.startOfDayMs)
+      );
+      if (dailySnap.size >= params.dailyCap) {
+        throw new UmeServiceError(429, 'DAILY_REWARD_CAP_REACHED', 'Daily rewarded ad cap exceeded.');
+      }
+
+      const reward: RewardTransaction = {
+        rewardId: params.rewardId,
+        userId: params.userId,
+        nonce: `ssv_${params.ssvTransactionId}`,
+        ssvTransactionId: params.ssvTransactionId,
+        adUnitId: params.adUnitId,
+        rewardAmount: params.rewardAmount,
+        status: 'VERIFIED',
+        verificationMethod: 'ADMOB_SSV_ECDSA',
+        createdAtMs: params.nowMs,
+        verifiedAtMs: params.nowMs,
+      };
+
+      const updatedWallet: UserWallet = {
+        ...wallet,
+        availableCredits: wallet.availableCredits + params.rewardAmount,
+        rewardCredits: wallet.rewardCredits + params.rewardAmount,
+        lifetimeEarnedCredits: wallet.lifetimeEarnedCredits + params.rewardAmount,
+        updatedAtMs: params.nowMs,
+      };
+
+      trx.set(this.db.collection('reward_transactions').doc(reward.rewardId), reward);
+      trx.set(walletRef, updatedWallet);
+      trx.set(this.db.collection('wallet_transactions').doc(params.txId), {
+        txId: params.txId,
+        userId: params.userId,
+        type: 'REWARD_CREDIT',
+        amountDelta: params.rewardAmount,
+        creditBucket: 'REWARD',
+        balanceAfter: updatedWallet.availableCredits,
+        source: 'admob_ssv_callback',
+        referenceId: reward.rewardId,
+        createdAtMs: params.nowMs,
+      } satisfies WalletTransaction);
+
+      return { duplicate: false, reward, wallet: updatedWallet };
+    });
   }
 
   async recordPlayPurchaseTransaction(params: {
@@ -1459,7 +1561,7 @@ export class InMemoryUmeStore implements UmeStore {
     if (pending.status !== 'PENDING') {
       throw new UmeServiceError(409, 'DUPLICATE_REWARD', 'Reward nonce has already been processed.');
     }
-    if (params.nowMs - pending.createdAtMs > 15 * 60 * 1000) {
+    if (params.nowMs - pending.createdAtMs > 10 * 60 * 1000) {
       this.rewards.set(pending.rewardId, { ...pending, status: 'REJECTED' });
       throw new UmeServiceError(410, 'NONCE_EXPIRED', 'Reward nonce expired before completion.');
     }
@@ -1515,6 +1617,75 @@ export class InMemoryUmeStore implements UmeStore {
     this.walletTxs.set(tx.txId, tx);
 
     return { reward: { ...verifiedReward }, wallet: { ...updatedWallet }, transaction: { ...tx } };
+  }
+
+  async creditSsvRewardTransaction(params: {
+    userId: string;
+    adUnitId: string;
+    ssvTransactionId: string;
+    rewardAmount: number;
+    nowMs: number;
+    dailyCap: number;
+    startOfDayMs: number;
+    rewardId: string;
+    txId: string;
+  }): Promise<{
+    duplicate: boolean;
+    reward: RewardTransaction;
+    wallet: UserWallet;
+  }> {
+    const existingWallet = this.wallets.get(params.userId) ?? makeDefaultWallet(params.userId, params.nowMs);
+    for (const r of this.rewards.values()) {
+      if (r.ssvTransactionId === params.ssvTransactionId) {
+        return { duplicate: true, reward: { ...r }, wallet: { ...existingWallet } };
+      }
+    }
+    let todayCount = 0;
+    for (const r of this.rewards.values()) {
+      if (r.userId === params.userId && r.status === 'VERIFIED' && r.verifiedAtMs >= params.startOfDayMs) {
+        todayCount++;
+      }
+    }
+    if (todayCount >= params.dailyCap) {
+      throw new UmeServiceError(429, 'DAILY_REWARD_CAP_REACHED', 'Daily rewarded ad cap exceeded.');
+    }
+
+    const reward: RewardTransaction = {
+      rewardId: params.rewardId,
+      userId: params.userId,
+      nonce: `ssv_${params.ssvTransactionId}`,
+      ssvTransactionId: params.ssvTransactionId,
+      adUnitId: params.adUnitId,
+      rewardAmount: params.rewardAmount,
+      status: 'VERIFIED',
+      verificationMethod: 'ADMOB_SSV_ECDSA',
+      createdAtMs: params.nowMs,
+      verifiedAtMs: params.nowMs,
+    };
+
+    const updatedWallet: UserWallet = {
+      ...existingWallet,
+      availableCredits: existingWallet.availableCredits + params.rewardAmount,
+      rewardCredits: existingWallet.rewardCredits + params.rewardAmount,
+      lifetimeEarnedCredits: existingWallet.lifetimeEarnedCredits + params.rewardAmount,
+      updatedAtMs: params.nowMs,
+    };
+
+    this.rewards.set(reward.rewardId, reward);
+    this.wallets.set(params.userId, updatedWallet);
+    this.walletTxs.set(params.txId, {
+      txId: params.txId,
+      userId: params.userId,
+      type: 'REWARD_CREDIT',
+      amountDelta: params.rewardAmount,
+      creditBucket: 'REWARD',
+      balanceAfter: updatedWallet.availableCredits,
+      source: 'admob_ssv_callback',
+      referenceId: reward.rewardId,
+      createdAtMs: params.nowMs,
+    });
+
+    return { duplicate: false, reward: { ...reward }, wallet: { ...updatedWallet } };
   }
 
   async recordPlayPurchaseTransaction(params: {

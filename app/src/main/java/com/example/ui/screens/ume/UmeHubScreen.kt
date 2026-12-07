@@ -231,7 +231,8 @@ fun UmeHubScreen(
                             Toast.makeText(context, "Activity unavailable for ad playback.", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    onGoToPlans = { selectedTabIdx = 2 }
+                    onGoToPlans = { selectedTabIdx = 2 },
+                    onFilterSelected = { filter -> umeViewModel.refreshWalletAndHistory(filter) }
                 )
                 2 -> UmePlansTab(
                     subscription = subscription,

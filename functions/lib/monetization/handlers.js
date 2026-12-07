@@ -289,6 +289,66 @@ class UmeMonetizationService {
             },
         };
     }
+    async getWalletBalance(authInput) {
+        const auth = requireAuth(authInput);
+        const nowMs = Date.now();
+        const [config, wallet, rawSub] = await Promise.all([
+            this.store.getConfig(),
+            this.store.getOrCreateWallet(auth.uid),
+            this.store.getOrCreateSubscription(auth.uid),
+        ]);
+        const effectiveSub = getEffectiveTierAndExpiry(rawSub, nowMs);
+        if (effectiveSub.status !== rawSub.status || effectiveSub.planTier !== rawSub.planTier) {
+            await this.store.saveSubscription(effectiveSub);
+        }
+        const keys = getPeriodKeys(nowMs);
+        const usage = await this.store.getDailyUsage(auth.uid, keys.dateKey);
+        return {
+            wallet,
+            subscription: effectiveSub,
+            dailyUsage: {
+                dateKey: keys.dateKey,
+                used: usage?.generationsUsed ?? 0,
+                limit: getDailyLimitForTier(config, effectiveSub.planTier),
+            },
+            config: {
+                monetizationEnabled: config.monetizationEnabled,
+                rewardedAdCreditAmount: config.rewardedAdCreditAmount,
+                dailyRewardedAdCap: config.dailyRewardedAdCap,
+            },
+        };
+    }
+    async getTransactionHistory(authInput, rawBody) {
+        const auth = requireAuth(authInput);
+        const parsed = types_1.GetTransactionHistorySchema.safeParse(rawBody ?? {});
+        if (!parsed.success) {
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid history filter');
+        }
+        const { filter, limit } = parsed.data;
+        const [wallet, allTxs, rewards, purchases] = await Promise.all([
+            this.store.getOrCreateWallet(auth.uid),
+            this.store.listWalletTransactions(auth.uid, limit),
+            this.store.listRewards(auth.uid, limit),
+            this.store.listPurchases(auth.uid, limit),
+        ]);
+        const transactions = filter === 'REWARD'
+            ? allTxs.filter((tx) => tx.type === 'REWARD_CREDIT')
+            : filter === 'PURCHASE'
+                ? allTxs.filter((tx) => tx.type === 'PURCHASE_CREDIT')
+                : filter === 'USAGE'
+                    ? allTxs.filter((tx) => tx.type === 'USAGE_DEBIT' ||
+                        tx.type === 'CREDIT_RESERVATION' ||
+                        tx.type === 'CREDIT_SETTLEMENT' ||
+                        tx.type === 'CREDIT_REFUND')
+                    : allTxs;
+        return {
+            wallet,
+            filter,
+            transactions,
+            rewards,
+            purchases,
+        };
+    }
     async issueRewardNonce(authInput, rawBody) {
         const auth = requireAuth(authInput);
         const parsed = types_1.IssueRewardNonceSchema.safeParse(rawBody);
@@ -372,6 +432,32 @@ class UmeMonetizationService {
         ]);
         return { reward: verifiedReward, wallet: updatedWallet, transaction: tx };
     }
+    async creditReward(authInput, rawBody) {
+        const auth = requireAuth(authInput);
+        const parsed = types_1.CreditRewardSchema.safeParse(rawBody);
+        if (!parsed.success) {
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid reward payload');
+        }
+        const input = parsed.data;
+        let resolvedAdUnitId = input.adUnitId?.trim() || '';
+        if (!resolvedAdUnitId) {
+            const nonceRec = await this.store.getRewardByNonce(input.nonce);
+            if (!nonceRec) {
+                throw new types_1.UmeServiceError(404, 'NONCE_NOT_FOUND', 'Reward verification nonce not found.');
+            }
+            if (nonceRec.userId !== auth.uid) {
+                throw new types_1.UmeServiceError(403, 'PERMISSION_DENIED', 'Reward nonce does not belong to this user.');
+            }
+            resolvedAdUnitId = nonceRec.adUnitId;
+        }
+        return this.verifyAndCreditRewardedAd(auth, {
+            nonce: input.nonce,
+            adUnitId: resolvedAdUnitId,
+            adPlaybackCompleted: input.adPlaybackCompleted,
+            ssvTransactionId: input.ssvTransactionId,
+            estimatedRevenueUsd: input.estimatedRevenueUsd,
+        });
+    }
     /**
      * Handles official Google AdMob Server-Side Verification (SSV) GET callback.
      */
@@ -392,44 +478,27 @@ class UmeMonetizationService {
                 return { verified: true, message: 'SSV signature verified (no matching user_id/nonce).' };
             }
             const config = await this.store.getConfig();
+            if (!config.monetizationEnabled) {
+                throw new types_1.UmeServiceError(403, 'MONETIZATION_DISABLED', 'Monetization rewards are currently disabled.');
+            }
             const amount = ssv.rewardAmount && ssv.rewardAmount > 0 ? ssv.rewardAmount : config.rewardedAdCreditAmount;
             const nowMs = Date.now();
-            const reward = {
-                rewardId: `rew_${crypto.randomUUID()}`,
+            const { startOfDayMs } = getPeriodKeys(nowMs);
+            const ssvRes = await this.store.creditSsvRewardTransaction({
                 userId: ssv.userId,
-                nonce: `ssv_${ssv.transactionId}`,
-                ssvTransactionId: ssv.transactionId,
                 adUnitId: ssv.adUnit || config.rewardedAdUnitId || 'admob_ssv',
+                ssvTransactionId: ssv.transactionId,
                 rewardAmount: amount,
-                status: 'VERIFIED',
-                verificationMethod: 'ADMOB_SSV_ECDSA',
-                createdAtMs: nowMs,
-                verifiedAtMs: nowMs,
-            };
-            const wallet = await this.store.getOrCreateWallet(ssv.userId);
-            const updatedWallet = {
-                ...wallet,
-                availableCredits: wallet.availableCredits + amount,
-                rewardCredits: wallet.rewardCredits + amount,
-                lifetimeEarnedCredits: wallet.lifetimeEarnedCredits + amount,
-                updatedAtMs: nowMs,
-            };
-            await Promise.all([
-                this.store.saveRewardTransaction(reward),
-                this.store.saveWallet(updatedWallet),
-                this.store.recordWalletTransaction({
-                    txId: `wtx_${crypto.randomUUID()}`,
-                    userId: ssv.userId,
-                    type: 'REWARD_CREDIT',
-                    amountDelta: amount,
-                    creditBucket: 'REWARD',
-                    balanceAfter: updatedWallet.availableCredits,
-                    source: 'admob_ssv_callback',
-                    referenceId: reward.rewardId,
-                    createdAtMs: nowMs,
-                }),
-                incrementAllPeriodReports(this.store, nowMs, { rewardedCompletions: 1 }),
-            ]);
+                nowMs,
+                dailyCap: config.dailyRewardedAdCap,
+                startOfDayMs,
+                rewardId: `rew_${crypto.randomUUID()}`,
+                txId: `wtx_${crypto.randomUUID()}`,
+            });
+            if (ssvRes.duplicate) {
+                return { verified: true, message: 'Duplicate SSV callback ignored (idempotent).' };
+            }
+            await incrementAllPeriodReports(this.store, nowMs, { rewardedCompletions: 1 });
             return { verified: true, message: 'Reward credited via AdMob SSV callback.' };
         }
         // Complete pending nonce via SSV
@@ -442,6 +511,31 @@ class UmeMonetizationService {
             });
         }
         return { verified: true, message: 'Pending reward confirmed via AdMob SSV.' };
+    }
+    async purchaseCredits(authInput, rawBody) {
+        const auth = requireAuth(authInput);
+        const parsed = types_1.PurchaseCreditsSchema.safeParse(rawBody);
+        if (!parsed.success) {
+            throw new types_1.UmeServiceError(400, 'INVALID_ARGUMENT', parsed.error.issues[0]?.message ?? 'Invalid credit pack payload');
+        }
+        const config = await this.store.getConfig();
+        const resolved = resolvePlanFromProductId(parsed.data.productId, 'INAPP', 'NONE', config);
+        if (resolved.planGranted !== 'NONE' || resolved.creditsGranted <= 0) {
+            throw new types_1.UmeServiceError(400, 'INVALID_CREDIT_PRODUCT', `Product "${parsed.data.productId}" is not a credit pack SKU. Use verifyGooglePlayPurchase for subscriptions or passes.`);
+        }
+        return this.verifyAndRecordPlayPurchase(auth, {
+            productId: parsed.data.productId,
+            productType: 'INAPP',
+            billingCycle: 'NONE',
+            purchaseToken: parsed.data.purchaseToken,
+            orderId: parsed.data.orderId,
+            packageName: parsed.data.packageName,
+            reportedAmountUsd: parsed.data.reportedAmountUsd,
+            currencyCode: parsed.data.currencyCode,
+        });
+    }
+    async verifyGooglePlayPurchase(authInput, rawBody) {
+        return this.verifyAndRecordPlayPurchase(authInput, rawBody);
     }
     async verifyAndRecordPlayPurchase(authInput, rawBody) {
         const auth = requireAuth(authInput);
@@ -464,7 +558,10 @@ class UmeMonetizationService {
             productType: input.productType,
             purchaseToken: input.purchaseToken,
         });
-        if (playCheck.verifiedWithPlayApi && !playCheck.valid) {
+        if (!playCheck.verifiedWithPlayApi) {
+            throw new types_1.UmeServiceError(503, 'PLAY_API_VERIFICATION_REQUIRED', 'Google Play Developer API credentials (ANDROID_PUBLISHER_SERVICE_ACCOUNT_JSON) must be configured on Cloud Functions before purchased credits or plans can be granted.');
+        }
+        if (!playCheck.valid) {
             throw new types_1.UmeServiceError(403, 'INVALID_PURCHASE', playCheck.reason);
         }
         const config = await this.store.getConfig();

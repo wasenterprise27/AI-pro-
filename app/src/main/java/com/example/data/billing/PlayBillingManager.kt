@@ -446,18 +446,30 @@ object PlayBillingManager : PurchasesUpdatedListener, BillingClientStateListener
                 val billingCycle = inferBillingCycle(productId, resolvedProductType)
                 val isConsumable = productId == PRODUCT_CREDITS_100 || productId.contains("credits", ignoreCase = true)
 
-                val serverResult = UmeBackendRepository.verifyAndRecordPlayPurchase(
-                    productId = productId,
-                    productType = resolvedProductType,
-                    billingCycle = billingCycle,
-                    purchaseToken = purchase.purchaseToken,
-                    orderId = purchase.orderId.orEmpty(),
-                    packageName = purchase.packageName.ifBlank {
-                        appContext?.packageName ?: "com.aistudio.contentgenai.vyrkzp"
-                    },
-                    reportedAmountUsd = reportedAmountUsd,
-                    currencyCode = currencyCode
-                )
+                val resolvedPkg = purchase.packageName.ifBlank {
+                    appContext?.packageName ?: "com.aistudio.contentgenai.vyrkzp"
+                }
+                val serverResult = if (isConsumable) {
+                    UmeBackendRepository.purchaseCredits(
+                        productId = productId,
+                        purchaseToken = purchase.purchaseToken,
+                        orderId = purchase.orderId.orEmpty(),
+                        packageName = resolvedPkg,
+                        reportedAmountUsd = reportedAmountUsd,
+                        currencyCode = currencyCode
+                    )
+                } else {
+                    UmeBackendRepository.verifyAndRecordPlayPurchase(
+                        productId = productId,
+                        productType = resolvedProductType,
+                        billingCycle = billingCycle,
+                        purchaseToken = purchase.purchaseToken,
+                        orderId = purchase.orderId.orEmpty(),
+                        packageName = resolvedPkg,
+                        reportedAmountUsd = reportedAmountUsd,
+                        currencyCode = currencyCode
+                    )
+                }
 
                 when (serverResult) {
                     is UmeApiResult.Error -> {

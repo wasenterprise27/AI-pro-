@@ -34,6 +34,14 @@
       ]
     },
     {
+      "collectionGroup": "subscription_tokens",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "userId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAtMs", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "advertising_events",
       "queryScope": "COLLECTION",
       "fields": [

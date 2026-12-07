@@ -367,10 +367,32 @@ export const VerifyRewardedAdSchema = z.object({
   estimatedRevenueUsd: z.number().min(0).max(5).optional().default(0),
 });
 
+export const CreditRewardSchema = z.object({
+  nonce: z.string().min(12).max(128),
+  adUnitId: z.string().min(3).max(120).optional(),
+  adPlaybackCompleted: z.boolean().optional().default(true),
+  ssvTransactionId: z.string().max(128).optional(),
+  estimatedRevenueUsd: z.number().min(0).max(5).optional().default(0),
+});
+
+export const GetTransactionHistorySchema = z.object({
+  filter: z.enum(['ALL', 'REWARD', 'PURCHASE', 'USAGE']).optional().default('ALL'),
+  limit: z.number().int().min(1).max(100).optional().default(50),
+});
+
 export const VerifyPlayPurchaseSchema = z.object({
   productId: z.string().min(2).max(128),
   productType: z.enum(['INAPP', 'SUBS']),
   billingCycle: z.enum(['NONE', 'MONTHLY', 'ANNUAL', 'LIFETIME']).optional().default('NONE'),
+  purchaseToken: z.string().min(8).max(512),
+  orderId: z.string().max(128).optional().default(''),
+  packageName: z.string().min(3).max(128),
+  reportedAmountUsd: z.number().min(0).max(10_000_000).optional().default(0),
+  currencyCode: z.string().min(3).max(8).optional().default('USD'),
+});
+
+export const PurchaseCreditsSchema = z.object({
+  productId: z.string().min(2).max(128),
   purchaseToken: z.string().min(8).max(512),
   orderId: z.string().max(128).optional().default(''),
   packageName: z.string().min(3).max(128),

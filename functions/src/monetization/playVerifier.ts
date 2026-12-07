@@ -93,9 +93,9 @@ export async function verifyPlayPurchaseWithGoogleApi(
   if (!rawCreds || !rawCreds.trim()) {
     return {
       verifiedWithPlayApi: false,
-      valid: true,
+      valid: false,
       reason:
-        'ANDROID_PUBLISHER_SERVICE_ACCOUNT_JSON is not set; recorded token deduplication and awaiting Play Developer API verification.',
+        'ANDROID_PUBLISHER_SERVICE_ACCOUNT_JSON is not set; Google Play Developer API verification is required before granting credits or subscriptions.',
     };
   }
 

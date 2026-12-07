@@ -32,6 +32,24 @@ data class UmeUserStatePayload(
     val dailyLimit: Int
 )
 
+data class UmeWalletBalancePayload(
+    val wallet: UmeWallet,
+    val subscription: UmeSubscription,
+    val dailyUsed: Int,
+    val dailyLimit: Int,
+    val monetizationEnabled: Boolean = true,
+    val rewardedAdCreditAmount: Int = 5,
+    val dailyRewardedAdCap: Int = 10
+)
+
+data class UmeTransactionHistoryPayload(
+    val wallet: UmeWallet,
+    val filter: String,
+    val transactions: List<UmeWalletTransaction>,
+    val rewards: List<UmeRewardTransaction>,
+    val purchases: List<UmePurchaseTransaction>
+)
+
 /**
  * Repository for Universal Monetization Engine 1.0 Firebase Cloud Functions.
  * - Authenticates every request using the signed-in user's Firebase ID token.
@@ -245,6 +263,30 @@ object UmeBackendRepository {
         )
     }
 
+    internal fun parseWalletBalancePayload(d: JSONObject): UmeWalletBalancePayload {
+        val usage = d.optJSONObject("dailyUsage") ?: JSONObject()
+        val cfg = d.optJSONObject("config") ?: JSONObject()
+        return UmeWalletBalancePayload(
+            wallet = parseWallet(d.optJSONObject("wallet")),
+            subscription = parseSubscription(d.optJSONObject("subscription")),
+            dailyUsed = usage.optInt("used", 0),
+            dailyLimit = usage.optInt("limit", 10),
+            monetizationEnabled = cfg.optBoolean("monetizationEnabled", true),
+            rewardedAdCreditAmount = cfg.optInt("rewardedAdCreditAmount", 5),
+            dailyRewardedAdCap = cfg.optInt("dailyRewardedAdCap", 10)
+        )
+    }
+
+    internal fun parseTransactionHistoryPayload(d: JSONObject): UmeTransactionHistoryPayload {
+        return UmeTransactionHistoryPayload(
+            wallet = parseWallet(d.optJSONObject("wallet")),
+            filter = d.optString("filter", "ALL"),
+            transactions = parseWalletTxList(d.optJSONArray("transactions")),
+            rewards = parseRewardList(d.optJSONArray("rewards")),
+            purchases = parsePurchaseList(d.optJSONArray("purchases"))
+        )
+    }
+
     suspend fun fetchUserState(): UmeApiResult<UmeUserStatePayload> {
         return when (val res = postFunction("umeGetUserState")) {
             is UmeApiResult.Success -> UmeApiResult.Success(parseUserStatePayload(res.data))
@@ -252,9 +294,30 @@ object UmeBackendRepository {
         }
     }
 
+    suspend fun getWalletBalance(): UmeApiResult<UmeWalletBalancePayload> {
+        return when (val res = postFunction("getWalletBalance", JSONObject())) {
+            is UmeApiResult.Success -> UmeApiResult.Success(parseWalletBalancePayload(res.data))
+            is UmeApiResult.Error -> res
+        }
+    }
+
+    suspend fun getTransactionHistory(
+        filter: String = "ALL",
+        limit: Int = 50
+    ): UmeApiResult<UmeTransactionHistoryPayload> {
+        val body = JSONObject().apply {
+            put("filter", filter)
+            put("limit", limit.coerceIn(1, 100))
+        }
+        return when (val res = postFunction("getTransactionHistory", body)) {
+            is UmeApiResult.Success -> UmeApiResult.Success(parseTransactionHistoryPayload(res.data))
+            is UmeApiResult.Error -> res
+        }
+    }
+
     suspend fun issueRewardNonce(adUnitId: String): UmeApiResult<Pair<String, Int>> {
         val body = JSONObject().put("adUnitId", adUnitId)
-        return when (val res = postFunction("umeIssueRewardNonce", body)) {
+        return when (val res = postFunction("issueRewardNonce", body)) {
             is UmeApiResult.Success -> {
                 val nonce = res.data.optString("nonce")
                 val amount = res.data.optInt("rewardAmount", 5)
@@ -280,11 +343,92 @@ object UmeBackendRepository {
             put("adPlaybackCompleted", adPlaybackCompleted)
             put("estimatedRevenueUsd", estimatedRevenueUsd)
         }
-        return when (val res = postFunction("umeVerifyRewardedAd", body)) {
+        return when (val res = postFunction("verifyRewardedAd", body)) {
             is UmeApiResult.Success -> {
                 val wallet = parseWallet(res.data.optJSONObject("wallet"))
                 val reward = parseReward(res.data.optJSONObject("reward"))
                 UmeApiResult.Success(wallet to reward)
+            }
+            is UmeApiResult.Error -> res
+        }
+    }
+
+    suspend fun creditReward(
+        nonce: String,
+        adUnitId: String = "",
+        adPlaybackCompleted: Boolean = true,
+        ssvTransactionId: String = "",
+        estimatedRevenueUsd: Double = 0.0
+    ): UmeApiResult<Pair<UmeWallet, UmeRewardTransaction>> {
+        val body = JSONObject().apply {
+            put("nonce", nonce)
+            if (adUnitId.isNotBlank()) put("adUnitId", adUnitId)
+            put("adPlaybackCompleted", adPlaybackCompleted)
+            if (ssvTransactionId.isNotBlank()) put("ssvTransactionId", ssvTransactionId)
+            put("estimatedRevenueUsd", estimatedRevenueUsd)
+        }
+        return when (val res = postFunction("creditReward", body)) {
+            is UmeApiResult.Success -> {
+                val wallet = parseWallet(res.data.optJSONObject("wallet"))
+                val reward = parseReward(res.data.optJSONObject("reward"))
+                UmeApiResult.Success(wallet to reward)
+            }
+            is UmeApiResult.Error -> res
+        }
+    }
+
+    suspend fun verifyNonceWasCreditedBySsv(
+        nonce: String
+    ): UmeApiResult<Pair<UmeWallet, UmeRewardTransaction>?> {
+        return when (val historyRes = getTransactionHistory(filter = "REWARD", limit = 20)) {
+            is UmeApiResult.Success -> {
+                val matched = historyRes.data.rewards.firstOrNull {
+                    it.nonce == nonce && it.status.equals("VERIFIED", ignoreCase = true)
+                }
+                if (matched != null) {
+                    UmeApiResult.Success(historyRes.data.wallet to matched)
+                } else {
+                    UmeApiResult.Success(null)
+                }
+            }
+            is UmeApiResult.Error -> historyRes
+        }
+    }
+
+    suspend fun purchaseCredits(
+        productId: String,
+        purchaseToken: String,
+        orderId: String,
+        packageName: String,
+        reportedAmountUsd: Double,
+        currencyCode: String
+    ): UmeApiResult<Triple<UmePurchaseTransaction, UmeWallet, UmeSubscription>> {
+        val body = JSONObject().apply {
+            put("productId", productId)
+            put("purchaseToken", purchaseToken)
+            put("orderId", orderId)
+            put("packageName", packageName)
+            put("reportedAmountUsd", reportedAmountUsd)
+            put("currencyCode", currencyCode)
+        }
+        val res = postFunction("purchaseCredits", body)
+        if (res is UmeApiResult.Success && com.example.data.remote.CloudRunPostgresRepository.isEnabled()) {
+            com.example.data.remote.CloudRunPostgresRepository.verifyPurchaseWithPostgres(
+                orderId = orderId,
+                purchaseToken = purchaseToken,
+                productId = productId,
+                productType = "INAPP",
+                billingCycle = "NONE",
+                amountUsd = reportedAmountUsd,
+                currencyCode = currencyCode
+            )
+        }
+        return when (res) {
+            is UmeApiResult.Success -> {
+                val purchase = parsePurchase(res.data.optJSONObject("purchase"))
+                val wallet = parseWallet(res.data.optJSONObject("wallet"))
+                val sub = parseSubscription(res.data.optJSONObject("subscription"))
+                UmeApiResult.Success(Triple(purchase, wallet, sub))
             }
             is UmeApiResult.Error -> res
         }
@@ -310,8 +454,8 @@ object UmeBackendRepository {
             put("reportedAmountUsd", reportedAmountUsd)
             put("currencyCode", currencyCode)
         }
-        val res = postFunction("umeVerifyPlayPurchase", body)
-        if (com.example.data.remote.CloudRunPostgresRepository.isEnabled()) {
+        val res = postFunction("verifyGooglePlayPurchase", body)
+        if (res is UmeApiResult.Success && com.example.data.remote.CloudRunPostgresRepository.isEnabled()) {
             com.example.data.remote.CloudRunPostgresRepository.verifyPurchaseWithPostgres(
                 orderId = orderId,
                 purchaseToken = purchaseToken,

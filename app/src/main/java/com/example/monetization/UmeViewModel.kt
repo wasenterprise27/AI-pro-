@@ -99,6 +99,35 @@ class UmeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshWalletAndHistory(filter: String = "ALL") {
+        viewModelScope.launch {
+            when (val balRes = UmeBackendRepository.getWalletBalance()) {
+                is UmeApiResult.Success -> {
+                    val data = balRes.data
+                    _wallet.value = data.wallet
+                    _subscription.value = data.subscription
+                    _dailyUsed.value = data.dailyUsed
+                    _dailyLimit.value = data.dailyLimit
+                    AuthManager.applyServerMonetizationSnapshot(
+                        availableCredits = data.wallet.availableCredits,
+                        planTier = data.subscription.effectivePlanTier().displayName
+                    )
+                }
+                is UmeApiResult.Error -> Unit
+            }
+            when (val histRes = UmeBackendRepository.getTransactionHistory(filter = filter, limit = 50)) {
+                is UmeApiResult.Success -> {
+                    val hist = histRes.data
+                    _wallet.value = hist.wallet
+                    _transactions.value = hist.transactions
+                    _rewards.value = hist.rewards
+                    _purchases.value = hist.purchases
+                }
+                is UmeApiResult.Error -> Unit
+            }
+        }
+    }
+
     fun refreshAll(context: Context = getApplication(), preserveStatusMessage: Boolean = false) {
         viewModelScope.launch {
             _isLoading.value = true
@@ -201,6 +230,7 @@ class UmeViewModel(application: Application) : AndroidViewModel(application) {
                 val msg = "Verified +$amount reward credits added to wallet."
                 _statusMessage.value = msg
                 onFeedback?.invoke(true, msg)
+                refreshWalletAndHistory()
                 refreshAll(activity, preserveStatusMessage = true)
             },
             onFailure = { errorMsg ->

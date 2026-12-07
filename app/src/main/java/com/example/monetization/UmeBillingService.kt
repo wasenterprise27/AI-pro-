@@ -822,16 +822,27 @@ object UmeBillingService : PurchasesUpdatedListener, BillingClientStateListener 
             (productType == ProductType.INAPP && productId.contains("credits", ignoreCase = true))
         val cycle = catalogItem?.billingCycle ?: inferBillingCycle(productId, productType)
 
-        val serverResult = UmeBackendRepository.verifyAndRecordPlayPurchase(
-            productId = productId,
-            productType = productType,
-            billingCycle = cycle.name,
-            purchaseToken = purchase.purchaseToken,
-            orderId = purchase.orderId.orEmpty(),
-            packageName = purchase.packageName.ifBlank { PACKAGE_NAME },
-            reportedAmountUsd = catalogItem?.amountUsdEstimate ?: 0.0,
-            currencyCode = catalogItem?.currencyCode ?: "USD"
-        )
+        val serverResult = if (isConsumable) {
+            UmeBackendRepository.purchaseCredits(
+                productId = productId,
+                purchaseToken = purchase.purchaseToken,
+                orderId = purchase.orderId.orEmpty(),
+                packageName = purchase.packageName.ifBlank { PACKAGE_NAME },
+                reportedAmountUsd = catalogItem?.amountUsdEstimate ?: 0.0,
+                currencyCode = catalogItem?.currencyCode ?: "USD"
+            )
+        } else {
+            UmeBackendRepository.verifyAndRecordPlayPurchase(
+                productId = productId,
+                productType = productType,
+                billingCycle = cycle.name,
+                purchaseToken = purchase.purchaseToken,
+                orderId = purchase.orderId.orEmpty(),
+                packageName = purchase.packageName.ifBlank { PACKAGE_NAME },
+                reportedAmountUsd = catalogItem?.amountUsdEstimate ?: 0.0,
+                currencyCode = catalogItem?.currencyCode ?: "USD"
+            )
+        }
 
         when (serverResult) {
             is UmeApiResult.Error -> {
